@@ -4,58 +4,70 @@ import QtQuick
 import EBoatHMI
 
 /*!
-    Five-column telemetry band for the Energy page.
-
-    Visual language is identical to TelemetryStrip on the Dashboard:
-    same faint plate, hairline separators, shared value baseline, same
-    label/value/unit hierarchy — just different data columns.
+    Dải KPI trang Năng lượng — 6 cột, mỗi cột: nhãn · giá trị · dòng phụ.
+    CÔNG SUẤT PIN = V×I từ BMS (nạp/xả tổng tại pin).
 */
 Item {
     id: root
 
-    property real voltage:        0   // batteryVoltage V
-    property real current:        0   // batteryCurrent A
-    property real powerKw:        0   // motorPowerKw kW
-    property real motorTemp:      0   // motorTemperatureC °C
-    property real controllerTemp: 0   // controllerTemperatureC °C
+    property real voltage:        0
+    property real current:        0
+    property real batteryPowerKw: 0
+    property real motorTemp:      0
+    property real controllerTemp: 0
+    property bool isCharging:     false
+    property bool isDischarging:  false
+    property bool showStatusNotes: true
 
-    implicitHeight: 88
+    property real driverVoltage:  0
+    property bool contactorOn:    false
+    property real cellTemp:       0
+    property real mosTemp:        0
 
-    readonly property int columnCount: 5
+    // Ngưỡng nhiệt lấy từ cấu hình thật của VCU
+    property real motorWarnC: 110
+    property real motorHighC: 120
+    property real ctrlWarnC:  75
+    property real ctrlHighC:  80
+
+    implicitHeight: 84
+
+    readonly property int columnCount: 6
     readonly property real cellWidth: width / columnCount
-
-    readonly property int labelY:    11
-    readonly property int valueY:    29
-    readonly property int valueSize: 29
 
     function tempTone(v, warnAt, dangerAt) {
         if (v >= dangerAt)  return Theme.danger
         if (v >= warnAt)    return Theme.warning
-        return Theme.textPrimary
+        return Theme.cardValue
     }
 
-    // ── Shared cell component ──────────────────────────────────────────────
     component Cell: Item {
         id: cell
         property string label: ""
         property string value: ""
         property string unit: ""
-        property string note: ""
-        property color  tone: Theme.accent
+        property string subNote: ""
+        property color  tone: Theme.cardValue
+        property color  subTone: Theme.cardLabel
 
         height: root.height
 
         Text {
-            y: root.labelY
-            anchors.horizontalCenter: parent.horizontalCenter
+            y: 9
+            width: parent.width - 8
+            x: 4
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
             text: cell.label
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontNano
-            font.letterSpacing: 1.4
+            color: Theme.cardLabel
+            font.pixelSize: 10
+            font.bold: true
+            font.letterSpacing: 0.8
+            font.family: Theme.fontFamily
         }
 
         Row {
-            y: root.valueY
+            y: 24
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 4
 
@@ -63,8 +75,9 @@ Item {
                 id: cellValue
                 text: cell.value
                 color: cell.tone
-                font.pixelSize: root.valueSize
+                font.pixelSize: 23
                 font.bold: true
+                font.family: Theme.fontFamily
 
                 Behavior on color {
                     ColorAnimation { duration: Theme.animFast }
@@ -73,96 +86,134 @@ Item {
 
             Text {
                 text: cell.unit
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontMicro
+                color: Theme.cardLabel
+                font.pixelSize: 12
+                font.family: Theme.fontFamily
                 anchors.baseline: cellValue.baseline
             }
         }
 
         Text {
-            y: root.valueY + 40
-            visible: cell.note.length > 0
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: cell.note
-            color: Theme.textSecondary
+            y: 61
+            x: 4
+            width: parent.width - 8
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            visible: cell.subNote.length > 0
+            text: cell.subNote
+            color: cell.subTone
             font.pixelSize: 10
-            font.letterSpacing: 1.8
+            font.bold: true
+            font.letterSpacing: 0.4
+            font.family: Theme.fontFamily
         }
     }
 
-    // ── Faint background plate ─────────────────────────────────────────────
     Rectangle {
         anchors.fill: parent
         radius: 10
-        color: Theme.alpha(Theme.textSecondary, 0.045)
+        border.width: 1
+        border.color: Theme.alpha(Theme.cyan, 0.38)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#0F2637" }
+            GradientStop { position: 1.0; color: "#0A1B28" }
+        }
     }
 
-    // ── Column separators ──────────────────────────────────────────────────
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        height: 2
+        radius: 1
+        color: Theme.alpha(Theme.cyan, 0.55)
+    }
+
     Repeater {
         model: root.columnCount - 1
 
         Rectangle {
             required property int index
             width: 1
-            height: 52
+            height: 50
             x: Math.round(root.cellWidth * (index + 1))
             y: 18
-            color: Theme.alpha(Theme.textSecondary, 0.20)
+            color: Theme.alpha(Theme.textSecondary, 0.22)
         }
     }
 
-    // ── Column 0: ĐIỆN ÁP ─────────────────────────────────────────────────
     Cell {
-        x:     0
+        x: 0
         width: root.cellWidth
-        label: qsTr("ĐIỆN ÁP")
+        label: qsTr("ĐIỆN ÁP PIN")
         value: root.voltage.toFixed(1)
-        unit:  "V"
-        tone:  Theme.normal
+        unit: "V"
+        tone: Theme.green
+        subNote: root.contactorOn ? qsTr("BĐK %1 V").arg(root.driverVoltage.toFixed(1))
+                                  : qsTr("Contactor ngắt")
+        subTone: root.contactorOn ? Theme.cardLabel : Theme.warning
     }
 
-    // ── Column 1: DÒNG PIN ────────────────────────────────────────────────
-    // Convention: current < -0.5 → charging (green); current > 0.5 → discharge (cyan)
     Cell {
-        x:     root.cellWidth
+        x: root.cellWidth
         width: root.cellWidth
-        label: root.current < -0.5 ? qsTr("DÒNG NẠP")
-             : root.current >  0.5 ? qsTr("DÒNG XẢ")
-             :                       qsTr("DÒNG PIN")
+        label: qsTr("DÒNG PIN")
         value: Math.abs(root.current).toFixed(1)
-        unit:  "A"
-        tone:  root.current < -0.5 ? Theme.normal
-             : root.current >  0.5 ? Theme.accent
-             :                       Theme.textPrimary
+        unit: "A"
+        tone: root.isCharging ? Theme.green
+            : root.isDischarging ? Theme.cyan
+            : Theme.cardValue
+        subNote: root.isCharging ? qsTr("ĐANG NẠP")
+               : root.isDischarging ? qsTr("ĐANG XẢ")
+               : qsTr("SẴN SÀNG")
+        subTone: root.isCharging ? Theme.green
+               : root.isDischarging ? Theme.cyan
+               : Theme.cardLabel
     }
 
-    // ── Column 2: CÔNG SUẤT ───────────────────────────────────────────────
     Cell {
-        x:     root.cellWidth * 2
+        x: root.cellWidth * 2
         width: root.cellWidth
-        label: qsTr("CÔNG SUẤT")
-        value: root.powerKw.toFixed(1)
-        unit:  "kW"
-        tone:  Theme.accent
+        label: qsTr("CÔNG SUẤT PIN")
+        value: Math.abs(root.batteryPowerKw).toFixed(1)
+        unit: "kW"
+        tone: root.isCharging ? Theme.green
+            : root.isDischarging ? Theme.cyan
+            : Theme.cardValue
+        subNote: root.isCharging ? qsTr("Nạp vào pin")
+               : root.isDischarging ? qsTr("Cấp ra tải")
+               : qsTr("Chế độ chờ")
     }
 
-    // ── Column 3: NHIỆT ĐỘ ĐC ────────────────────────────────────────────
     Cell {
-        x:     root.cellWidth * 3
+        x: root.cellWidth * 3
+        width: root.cellWidth
+        label: qsTr("NHIỆT ĐỘ PIN")
+        value: root.cellTemp.toFixed(1)
+        unit: "\u00B0C"
+        tone: root.tempTone(root.cellTemp, 45, 55)
+        subNote: qsTr("MOS %1 \u00B0C").arg(root.mosTemp.toFixed(0))
+    }
+
+    Cell {
+        x: root.cellWidth * 4
         width: root.cellWidth
         label: qsTr("NHIỆT ĐỘ ĐC")
         value: root.motorTemp.toFixed(1)
-        unit:  "\u00B0C"
-        tone:  root.tempTone(root.motorTemp, 70, 80)
+        unit: "\u00B0C"
+        tone: root.tempTone(root.motorTemp, root.motorWarnC, root.motorHighC)
+        subNote: qsTr("Ngưỡng %1\u00B0C").arg(Math.round(root.motorHighC))
     }
 
-    // ── Column 4: NHIỆT ĐỘ BĐK ───────────────────────────────────────────
     Cell {
-        x:     root.cellWidth * 4
+        x: root.cellWidth * 5
         width: root.cellWidth
         label: qsTr("NHIỆT ĐỘ BĐK")
         value: root.controllerTemp.toFixed(1)
-        unit:  "\u00B0C"
-        tone:  root.tempTone(root.controllerTemp, 65, 75)
+        unit: "\u00B0C"
+        tone: root.tempTone(root.controllerTemp, root.ctrlWarnC, root.ctrlHighC)
+        subNote: qsTr("Ngưỡng %1\u00B0C").arg(Math.round(root.ctrlHighC))
     }
 }

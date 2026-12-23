@@ -2,9 +2,7 @@ import QtQuick
 import EBoatHMI
 
 /*!
-    Bottom bar entry. Unselected entries carry no frame at all; the selected
-    one gets a soft glow plate and a bright underline. The touch target stays
-    at the full button size regardless of the lighter visuals.
+    Bottom nav — chữ 14–15 / icon 20–22; chiều cao thanh & độ rộng 6 mục giữ nguyên.
 */
 Item {
     id: root
@@ -18,9 +16,13 @@ Item {
 
     Rectangle {
         id: plate
-        anchors.fill: parent
-        radius: 10
-        color: Theme.alpha(Theme.accent, root.selected ? 0.12 : (touch.pressed ? 0.07 : 0.0))
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 8, content.width + 28)
+        height: Math.min(parent.height - 8, content.height + 16)
+        radius: 8
+        color: root.selected
+               ? Theme.alpha(Theme.cyan, 0.14)
+               : (touch.pressed ? Theme.alpha(Theme.cyan, 0.07) : "transparent")
 
         Behavior on color {
             ColorAnimation { duration: Theme.animFast }
@@ -29,15 +31,15 @@ Item {
 
     Row {
         id: content
-        spacing: 9
+        spacing: 7
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: -3
 
         HmiIcon {
             name: root.iconName
-            tint: root.selected ? Theme.accent : Theme.textSecondary
-            width: 21
-            height: 21
+            tint: root.selected ? Theme.cyan : Theme.navIdle
+            width: 24
+            height: 24
+            strokeWidth: 2.1
             anchors.verticalCenter: parent.verticalCenter
 
             Behavior on tint {
@@ -47,10 +49,12 @@ Item {
 
         Text {
             text: root.text
-            color: root.selected ? Theme.accent : Theme.textSecondary
-            font.pixelSize: Theme.fontMicro
-            font.bold: root.selected
-            font.letterSpacing: 1.1
+            color: root.selected ? Theme.cyan : Theme.navIdle
+            font.family: Theme.fontFamily
+            font.pixelSize: 14
+            font.weight: Font.Medium
+            font.bold: false
+            font.letterSpacing: 0.3
             anchors.verticalCenter: parent.verticalCenter
 
             Behavior on color {
@@ -62,11 +66,11 @@ Item {
     Rectangle {
         height: 3
         radius: 1.5
-        color: Theme.accent
-        anchors.horizontalCenter: parent.horizontalCenter
+        color: Theme.cyan
+        anchors.horizontalCenter: content.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 7
-        width: root.selected ? content.width : 0
+        anchors.bottomMargin: 5
+        width: root.selected ? Math.max(28, content.width) : 0
         opacity: root.selected ? 1 : 0
 
         Behavior on width {

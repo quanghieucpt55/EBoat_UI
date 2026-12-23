@@ -10,12 +10,13 @@ Item {
     id: root
 
     property real speedKmh: 0
-    property real maxSpeed: 30
+    property real maxSpeedKmh: 30
+    property real maxSpeed: Theme.displaySpeedMax(maxSpeedKmh)
 
     property int ringSize: 240
 
     // Smoothed copy so the big readout counts instead of jumping.
-    property real shownSpeed: speedKmh
+    property real shownSpeed: Theme.displaySpeed(speedKmh)
 
     Behavior on shownSpeed {
         NumberAnimation {
@@ -62,7 +63,7 @@ Item {
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "km/h"
+            text: Theme.speedUnitShort()
             color: Theme.textSecondary
             font.pixelSize: Theme.fontLabel
             font.letterSpacing: 3

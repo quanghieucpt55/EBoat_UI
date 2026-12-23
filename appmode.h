@@ -39,10 +39,28 @@ class AppMode : public QObject
     Q_PROPERTY(QString modeName READ modeName CONSTANT)
     Q_PROPERTY(QString buildName READ buildName CONSTANT)
     Q_PROPERTY(QString commandLine READ commandLine CONSTANT)
+    Q_PROPERTY(bool webEngineAvailable READ webEngineAvailable CONSTANT)
+    Q_PROPERTY(bool multimediaAvailable READ multimediaAvailable CONSTANT)
 
 public:
     static AppMode *instance();
     static AppMode *create(QQmlEngine *engine, QJSEngine *jsEngine);
+
+    bool webEngineAvailable() const {
+#ifdef EBOATHMI_HAVE_WEBENGINE
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    bool multimediaAvailable() const {
+#ifdef EBOATHMI_HAVE_MULTIMEDIA
+        return true;
+#else
+        return false;
+#endif
+    }
 
     bool kioskMode() const { return m_kioskMode; }
     bool developmentMode() const { return !m_kioskMode; }
@@ -64,6 +82,16 @@ public:
     QString modeName() const;
     QString buildName() const;
     QString commandLine() const;
+
+    Q_INVOKABLE void openVirtualKeyboard();
+    Q_INVOKABLE void hideVirtualKeyboard();
+
+    /*! Khi Winlogon Shell = EBoat (không có Explorer), thoát kiosk ra cửa sổ
+        sẽ chỉ thấy nền đen / cửa sổ File Explorer lẻ. Gọi để mở desktop đầy đủ. */
+    Q_INVOKABLE void ensureDesktopShell();
+
+    /*! Trả lại Shell = EBoat cho lần khởi động sau (sau khi bảo trì xong). */
+    Q_INVOKABLE void restoreKioskShell();
 
     /*! Arguments to hand to a relaunch, so a restarted panel comes back up
         in the same mode it was running in. */

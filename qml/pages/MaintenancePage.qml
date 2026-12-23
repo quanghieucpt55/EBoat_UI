@@ -223,9 +223,18 @@ Item {
 
             InfoRow {
                 width: parent.width
-                label: qsTr("Mạng 4G")
-                value: Telemetry.networkConnected ? qsTr("Đang kết nối") : qsTr("Chờ tín hiệu")
-                valueColor: Telemetry.networkConnected ? Theme.normal : Theme.warning
+                label: qsTr("Mạng trung tâm")
+                value: Telemetry.boardNetworkConnected
+                       ? (qsTr("Kết nối") + " · " + Telemetry.boardNetworkSignalLevel + "/4")
+                       : qsTr("Mất kết nối")
+                valueColor: Telemetry.boardNetworkConnected ? Theme.normal : Theme.warning
+            }
+
+            InfoRow {
+                width: parent.width
+                label: qsTr("Mạng màn hình (MH)")
+                value: Telemetry.panelNetworkConnected ? qsTr("Đang kết nối") : qsTr("Mất kết nối")
+                valueColor: Telemetry.panelNetworkConnected ? Theme.normal : Theme.danger
             }
 
             InfoRow {

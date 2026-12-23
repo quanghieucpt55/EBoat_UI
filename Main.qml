@@ -2,6 +2,8 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Window
+import QtQuick.Layouts
+import QtCore
 import EBoatHMI
 
 /*!
@@ -44,9 +46,27 @@ Window {
     // Starting geometry; applyWindowMode() takes over once the scene exists.
     width: baseWidth
     height: baseHeight
+    visible: true
 
     title: qsTr("EBoat HMI")
     color: Theme.background
+
+    Settings {
+        id: displaySettings
+        category: "display"
+        property bool useKnots: false
+        property int brightness: 100
+    }
+
+    Connections {
+        target: Theme
+        function onUseKnotsChanged() { displaySettings.useKnots = Theme.useKnots }
+    }
+
+    Connections {
+        target: DisplayBrightness
+        function onLevelChanged() { displaySettings.brightness = DisplayBrightness.level }
+    }
 
     /*!
         Applies the frame, geometry and resize limits for the current mode.
@@ -64,6 +84,7 @@ Window {
             window.minimumWidth  = window.baseWidth
             window.minimumHeight = window.baseHeight
             window.visibility    = Window.Windowed
+            window.requestActivate()
             return
         }
 
@@ -104,6 +125,9 @@ Window {
     // Switch the window from fullscreen/kiosk to a normal 1024×768 desktop
     // window. This is the only action that actually exits fullscreen.
     function enterWindowedMode() {
+        // Shell kiosk thay Explorer → không có desktop; mở Explorer trước khi
+        // chuyển cửa sổ để kỹ thuật viên không thấy màn hình đen.
+        AppMode.ensureDesktopShell()
         window.windowedMode = true
         maintenanceOverlay.pingActivity()
     }
@@ -112,6 +136,8 @@ Window {
     function leaveWindowedMode() {
         window.windowedMode = false
         maintenanceOverlay.forceClose()
+        // Trả Shell về EBoat cho boot sau; Explorer có thể còn chạy phía sau.
+        AppMode.restoreKioskShell()
         // Back on the operator view the technician starts over: hold the
         // logo again and enter the PIN again.
         Maintenance.endSession()
@@ -156,7 +182,12 @@ Window {
     }
 
     onKioskPresentationChanged: applyWindowMode()
-    Component.onCompleted: applyWindowMode()
+    Component.onCompleted: {
+        Theme.useKnots = displaySettings.useKnots
+        DisplayBrightness.level = displaySettings.brightness
+        applyWindowMode()
+        window.requestActivate()
+    }
 
     // A window that is no longer in front cannot be trusted to be the one a
     // technician is standing at, so the session and any open dialog go.
@@ -193,17 +224,38 @@ Window {
         onActivated: window.visibility = Window.Windowed
     }
 
-    property int currentPage: 0
+    // Development shortcuts for fast testing and automated QA
+    Shortcut { sequence: "1"; enabled: AppMode.developmentMode; onActivated: window.currentPage = 0 }
+    Shortcut { sequence: "2"; enabled: AppMode.developmentMode; onActivated: window.currentPage = 1 }
+    Shortcut { sequence: "3"; enabled: AppMode.developmentMode; onActivated: window.currentPage = 2 }
+    Shortcut { sequence: "4"; enabled: AppMode.developmentMode; onActivated: window.currentPage = 3 }
+    Shortcut { sequence: "5"; enabled: AppMode.developmentMode; onActivated: window.currentPage = 4 }
+    Shortcut { sequence: "6"; enabled: AppMode.developmentMode; onActivated: window.currentPage = 5 }
+    Shortcut { sequence: "M"; enabled: AppMode.developmentMode; onActivated: maintenanceOverlay.requestUnlock() }
+
+    property int currentPage: {
+        // Tham số dòng lệnh --page=N (0..5) để kiểm thử nhanh từng trang
+        const args = Qt.application.arguments
+        for (let i = 0; i < args.length; ++i) {
+            if (args[i].indexOf("--page=") === 0) {
+                const n = parseInt(args[i].substring(7))
+                if (n >= 0 && n <= 5)
+                    return n
+            }
+        }
+        return 0
+    }
 
     readonly property var pageTitles: [
-        qsTr("VẬN HÀNH"),
+        qsTr("TRANG CHỦ"),
         qsTr("BẢN ĐỒ"),
         qsTr("NĂNG LƯỢNG"),
         qsTr("CẢNH BÁO"),
+        qsTr("TIỆN ÍCH"),
         qsTr("CÀI ĐẶT")
     ]
 
-    readonly property var pageIcons: ["gauge", "map", "battery", "warning", "settings"]
+    readonly property var pageIcons: ["home", "map", "battery", "warning", "layers", "settings"]
 
     property string timeText: ""
     property string dateText: ""
@@ -231,269 +283,400 @@ Window {
 
         anchors.fill: parent
 
-        // ------------------------------------------------------ status bar
-        Rectangle {
-            id: statusBar
-            height: Theme.statusBarHeight
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
 
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Theme.panelAlt }
-                GradientStop { position: 1.0; color: Theme.surface }
-            }
-
+            // ── 1. GLOBAL STATUS BAR (Full width at top) ───────────────────────
             Rectangle {
-                height: 1
-                color: Theme.alpha(Theme.accent, 0.20)
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-            }
+                id: statusBar
+                Layout.fillWidth: true
+                Layout.preferredHeight: Theme.statusBarHeight
 
-            // The wordmark doubles as the hidden technician entry point.
-            // Nothing about it looks different until a finger stays down.
-            HoldToUnlockArea {
-                id: logoUnlock
-                anchors.left: parent.left
-                anchors.leftMargin: Theme.spacing - 8
-                anchors.verticalCenter: parent.verticalCenter
-                width: logoRow.width + 24
-                height: 42
-                armed: !maintenanceOverlay.busy
-                onUnlockRequested: maintenanceOverlay.requestUnlock()
-
-                // Logo + wordmark nằm trong Row, toàn bộ Row là vùng nhấn giữ
-                Row {
-                    id: logoRow
-                    spacing: 10
-                    anchors.centerIn: parent
-
-                    Image {
-                        id: logoImg
-                        source: "qrc:/qt/qml/EBoatHMI/assets/logo/logo.png"
-                        fillMode: Image.PreserveAspectFit
-                        height: 36
-                        width: status === Image.Ready && implicitHeight > 0
-                               ? Math.round(implicitWidth * height / implicitHeight)
-                               : 72
-                        smooth: true
-                        mipmap: true
-                        asynchronous: false
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    Text {
-                        text: qsTr("Cano Điện")
-                        color: Theme.textPrimary
-                        font.pixelSize: Theme.fontTitle
-                        font.bold: true
-                        font.letterSpacing: 1.5
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-            }
-
-            // Link states and clock share one right aligned row so that they
-            // can never collide with the wordmark on the left.
-            // height: parent.height ensures children can use anchors.verticalCenter
-            // to align themselves with the E-BOAT wordmark on the left side.
-            Row {
-                spacing: 20
-                height: parent.height
-                anchors.right: parent.right
-                anchors.rightMargin: Theme.spacing + 4
-                anchors.verticalCenter: parent.verticalCenter
-
-                // Bộ điều khiển — icon gạch chéo + đỏ khi mất CAN
-                ConnectionStatus {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName:  "chip"
-                    valueText: qsTr("BĐK")
-                    level:     Telemetry.canConnected ? "normal" : "danger"
-                }
-
-                // Màn hình HMI — icon gạch chéo + đỏ khi mất tín hiệu
-                ConnectionStatus {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName:  "monitor"
-                    valueText: qsTr("MH")
-                    level:     Telemetry.displayConnected ? "normal" : "danger"
-                }
-
-                // GPS
-                ConnectionStatus {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName:  "gps"
-                    valueText: qsTr("GPS")
-                    level:     Telemetry.gpsConnected ? "normal" : "danger"
-                }
-
-                // 4G / mạng di động — bars reflect actual signal strength
-                ConnectionStatus {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName:    "signal"
-                    valueText:   qsTr("4G")
-                    signalLevel: Telemetry.networkSignalLevel
-                    // 0 bar = no signal (red+cross), 1 bar = weak (orange), 2–4 = ok (green)
-                    level: Telemetry.networkSignalLevel === 0 ? "danger"
-                         : Telemetry.networkSignalLevel === 1 ? "warning"
-                         :                                      "normal"
-                }
-
-                // Cảnh báo — warning (cam) khi có alarm, không gạch chéo
-                ConnectionStatus {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName:  "warning"
-                    valueText: String(Telemetry.alarmCount)
-                    level:     Telemetry.alarmCount === 0 ? "normal" : "warning"
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Theme.panelAlt }
+                    GradientStop { position: 1.0; color: Theme.surface }
                 }
 
                 Rectangle {
-                    width: 1
-                    height: 24
-                    color: Theme.alpha(Theme.textSecondary, 0.35)
-                    anchors.verticalCenter: parent.verticalCenter
+                    height: 1
+                    color: Theme.alpha(Theme.accent, 0.20)
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
                 }
 
-                Column {
-                    spacing: 0
+                // The wordmark doubles as the hidden technician entry point.
+                // Nothing about it looks different until a finger stays down.
+                HoldToUnlockArea {
+                    id: logoUnlock
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.spacing - 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: logoRow.width + 24
+                    height: 42
+                    armed: !maintenanceOverlay.busy
+                    onUnlockRequested: maintenanceOverlay.requestUnlock()
+
+                    // Logo + wordmark nằm trong Row, toàn bộ Row là vùng nhấn giữ
+                    Row {
+                        id: logoRow
+                        spacing: 10
+                        anchors.centerIn: parent
+
+                        Image {
+                            id: logoImg
+                            source: "qrc:/qt/qml/EBoatHMI/assets/logo/logo.png"
+                            fillMode: Image.PreserveAspectFit
+                            height: 36
+                            width: status === Image.Ready && implicitHeight > 0
+                                   ? Math.round(implicitWidth * height / implicitHeight)
+                                   : 72
+                            smooth: true
+                            mipmap: true
+                            asynchronous: false
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Text {
+                            text: qsTr("Cano Điện")
+                            color: "#F4FAFF"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontTitle
+                            font.bold: true
+                            font.letterSpacing: 1.5
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                }
+
+                // Link states and clock share one right aligned row so that they
+                // can never collide with the wordmark on the left.
+                Row {
+                    spacing: 20
+                    height: parent.height
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.spacing + 4
                     anchors.verticalCenter: parent.verticalCenter
 
-                    Text {
-                        anchors.right: parent.right
-                        text: window.timeText
-                        color: Theme.textPrimary
-                        font.pixelSize: Theme.fontBody
-                        font.bold: true
+                    // Bộ điều khiển — icon gạch chéo + đỏ khi mất CAN
+                    ConnectionStatus {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName:  "can"
+                        valueText: qsTr("BĐK")
+                        level:     Telemetry.canConnected ? "normal" : "danger"
                     }
 
-                    Text {
-                        anchors.right: parent.right
-                        text: window.dateText
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontNano
+                    // Màn hình
+                    ConnectionStatus {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName:  "monitor"
+                        valueText: qsTr("MH")
+                        level:     Telemetry.displayConnected ? "normal" : "danger"
+                    }
+
+                    // GPS
+                    ConnectionStatus {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName:  "gps"
+                        valueText: qsTr("GPS")
+                        level:     Telemetry.gpsConnected ? "normal" : "danger"
+                    }
+
+                    // Mạng mạch trung tâm (SIM/Wi‑Fi trên board)
+                    ConnectionStatus {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName:    "signal"
+                        valueText:   qsTr("NET TT")
+                        signalLevel: Telemetry.boardNetworkSignalLevel
+                        level: Telemetry.boardNetworkSignalLevel === 0 ? "danger"
+                             : Telemetry.boardNetworkSignalLevel === 1 ? "warning"
+                             :                                           "normal"
+                    }
+
+                    // Internet màn hình — vạch theo cường độ Wi‑Fi thật (0–4)
+                    ConnectionStatus {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName:    "wifi"
+                        valueText:   qsTr("NET MH")
+                        signalLevel: Telemetry.panelNetworkSignalLevel
+                        level: Telemetry.panelNetworkSignalLevel === 0 ? "danger"
+                             : Telemetry.panelNetworkSignalLevel === 1 ? "warning"
+                             :                                           "normal"
+                    }
+
+                    // Cảnh báo — warning (cam) khi có alarm, không gạch chéo
+                    ConnectionStatus {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName:  "warning"
+                        valueText: String(Telemetry.alarmCount)
+                        level:     Telemetry.alarmCount === 0 ? "normal" : "warning"
+                    }
+
+                    Rectangle {
+                        width: 1
+                        height: 24
+                        color: Theme.alpha(Theme.textSecondary, 0.35)
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    Column {
+                        spacing: 0
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        Text {
+                            anchors.right: parent.right
+                            text: window.timeText
+                            color: "#F4FAFF"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontBody
+                            font.bold: true
+                        }
+
+                        Text {
+                            anchors.right: parent.right
+                            text: window.dateText
+                            color: "#9CB2C2"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                        }
                     }
                 }
             }
-        }
 
-        // ----------------------------------------------------- alarm strip
-        AlarmBanner {
-            id: banner
-            alarms: Telemetry.activeAlarms
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: statusBar.bottom
-            anchors.leftMargin: Theme.spacing
-            anchors.rightMargin: Theme.spacing
-            anchors.topMargin: active ? 8 : 0
-            // Chạm vào banner → chuyển ngay sang trang Cảnh Báo (index 3)
-            onTapped: window.currentPage = 3
-        }
+            // ── 2. ROWLAYOUT (Vùng nội dung giữa) ──────────────────────────────
+            RowLayout {
+                id: mainWorkspace
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
 
-        // --------------------------------------------------------- content
-        // Pages cross fade instead of snapping, which keeps the page change in
-        // the same short motion band as the rest of the interface.
-        Item {
-            id: content
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: banner.bottom
-            anchors.bottom: navBar.top
-            clip: true
+                // Cột trái giữ nguyên kích thước trên mọi trang (kể cả Giải trí)
+                readonly property int sidebarWidth: Math.min(380, Math.max(286, Math.round(designArea.width * 0.285)))
 
-            // DashboardPage is authored for 1024 × (content height).
-            // A local scale keeps it pixel-perfect on larger displays while
-            // the other four pages fill parent naturally.
-            Item {
-                anchors.fill: parent
-                opacity: window.currentPage === 0 ? 1 : 0
-                visible: opacity > 0.01
-                clip: true
-                Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
+                // ── A. OPERATIONAL SIDEBAR (28-30% left, permanently visible) ──
+                OperationalSidebar {
+                    id: operationalSidebar
+                    Layout.preferredWidth: mainWorkspace.sidebarWidth
+                    Layout.minimumWidth: 280
+                    Layout.maximumWidth: 380
+                    Layout.fillHeight: true
+                    // Giữ đầy đủ thông tin vận hành trên mọi trang (kể cả Giải trí)
+                    compactEssentialsOnly: false
+                    z: 10
+                }
 
-                readonly property real dashScale: Math.min(
-                    parent.width  / window.baseWidth,
-                    parent.height / (window.baseHeight - Theme.statusBarHeight - Theme.navBarHeight))
+                // ── B. INFOTAINMENT AREA (70-72% right) ────────────────────────
+                Item {
+                    id: infotainmentArea
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
 
-                DashboardPage {
-                    width:  window.baseWidth
-                    height: window.baseHeight - Theme.statusBarHeight - Theme.navBarHeight
-                    anchors.centerIn: parent
-                    scale: parent.dashScale
-                    onOpenMapRequested: window.currentPage = 1
+                    // Nền đồng bộ sidebar — tránh khe đen giữa page / banner / map
+                    Rectangle {
+                        anchors.fill: parent
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Theme.sidebarTop }
+                            GradientStop { position: 0.55; color: Theme.sidebarMid }
+                            GradientStop { position: 1.0; color: Theme.sidebarBottom }
+                        }
+                    }
+
+                    // Alarm strip — nổi trên nội dung (không resize WebEngine mỗi khung)
+                    AlarmBanner {
+                        id: banner
+                        alarms: Telemetry.activeAlarms
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 8
+                        z: 30
+                        onTapped: window.currentPage = 3
+                    }
+
+                    // Hướng dẫn thao tác khởi động (Nấc 1 / Nấc 2 / khóa an toàn) — khác dải cảnh báo lỗi
+                    Item {
+                        id: guideBanner
+
+                        readonly property bool active: Telemetry.operatorGuideTone !== "none"
+                                                       && Telemetry.operatorGuideText.length > 0
+                        readonly property bool isWarn: Telemetry.operatorGuideTone === "warning"
+                        readonly property color tone: isWarn ? Theme.warning : Theme.cyan
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: banner.active ? banner.bottom : parent.top
+                        anchors.margins: 8
+                        anchors.topMargin: banner.active ? 6 : 8
+                        height: active ? 36 : 0
+                        visible: active
+                        z: 29
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 8
+                            color: guideBanner.isWarn ? Qt.rgba(0.36, 0.21, 0.03, 0.94)
+                                                      : Qt.rgba(0.04, 0.22, 0.30, 0.94)
+                            border.width: 1
+                            border.color: Theme.alpha(guideBanner.tone, 0.65)
+                            clip: true
+
+                            Rectangle {
+                                width: 3
+                                radius: 1.5
+                                color: guideBanner.tone
+                                anchors.left: parent.left
+                                anchors.leftMargin: 1
+                                anchors.top: parent.top
+                                anchors.topMargin: 4
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 4
+                            }
+                        }
+
+                        HmiIcon {
+                            id: guideIcon
+                            name: "lock"
+                            tint: guideBanner.tone
+                            width: 16
+                            height: 16
+                            anchors.left: parent.left
+                            anchors.leftMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Text {
+                            id: guideTag
+                            text: Telemetry.operatorGuideTitle
+                            color: guideBanner.tone
+                            font.pixelSize: 11
+                            font.bold: true
+                            font.letterSpacing: 1.2
+                            font.family: Theme.fontFamily
+                            anchors.left: guideIcon.right
+                            anchors.leftMargin: 7
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Text {
+                            text: Telemetry.operatorGuideText
+                            color: Theme.textPrimary
+                            font.pixelSize: 14
+                            font.bold: true
+                            font.family: Theme.fontFamily
+                            elide: Text.ElideRight
+                            anchors.left: guideTag.right
+                            anchors.leftMargin: 10
+                            anchors.right: parent.right
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    // Page stack: luôn chừa chỗ cho banner cảnh báo để không che thanh công cụ
+                    Item {
+                        id: contentStack
+                        anchors.fill: parent
+                        anchors.topMargin: (banner.active ? (banner.height + 8) : 0)
+                                           + (guideBanner.active ? (guideBanner.height + (banner.active ? 6 : 8)) : 0)
+                        clip: true
+
+                        // 0: TRANG CHỦ
+                        // Dùng WebGL 3D (WebEngine) — không dùng opacity < 1 để tránh treo khung đen
+                        HomePage {
+                            anchors.fill: parent
+                            visible: window.currentPage === 0
+                            enabled: window.currentPage === 0
+                            onOpenMapRequested: window.currentPage = 1
+                            onOpenEnergyRequested: window.currentPage = 2
+                            onOpenAlarmsRequested: window.currentPage = 3
+                            onOpenYouTubeRequested: window.currentPage = 4
+                        }
+
+                        // 1: BẢN ĐỒ
+                        MapPage {
+                            anchors.fill: parent
+                            opacity: window.currentPage === 1 ? 1 : 0
+                            visible: opacity > 0.01
+                            Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
+                        }
+
+                        // 2: NĂNG LƯỢNG
+                        EnergyPage {
+                            anchors.fill: parent
+                            opacity: window.currentPage === 2 ? 1 : 0
+                            visible: opacity > 0.01
+                            Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
+                        }
+
+                        // 3: CẢNH BÁO
+                        AlarmPage {
+                            anchors.fill: parent
+                            opacity: window.currentPage === 3 ? 1 : 0
+                            visible: opacity > 0.01
+                            Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
+                        }
+
+                        // 4: YOUTUBE / GIẢI TRÍ
+                        // Không dùng opacity/Behavior — Qt WebEngine treo khung đen khi tổ tiên opacity < 1
+                        EntertainmentPage {
+                            anchors.fill: parent
+                            visible: window.currentPage === 4
+                            enabled: window.currentPage === 4
+                            onReturnHomeRequested: window.currentPage = 0
+                        }
+
+                        // 5: CÀI ĐẶT
+                        SettingsPage {
+                            anchors.fill: parent
+                            opacity: window.currentPage === 5 ? 1 : 0
+                            visible: opacity > 0.01
+                            Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
+                        }
+                    }
                 }
             }
 
-            MapPage {
-                anchors.fill: parent
-                opacity: window.currentPage === 1 ? 1 : 0
-                visible: opacity > 0.01
-                Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
-            }
-
-            EnergyPage {
-                anchors.fill: parent
-                opacity: window.currentPage === 2 ? 1 : 0
-                visible: opacity > 0.01
-                Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
-            }
-
-            AlarmPage {
-                anchors.fill: parent
-                opacity: window.currentPage === 3 ? 1 : 0
-                visible: opacity > 0.01
-                Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
-            }
-
-            SettingsPage {
-                anchors.fill: parent
-                opacity: window.currentPage === 4 ? 1 : 0
-                visible: opacity > 0.01
-                Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
-            }
-        }
-
-        // -------------------------------------------------- navigation bar
-        Rectangle {
-            id: navBar
-            height: Theme.navBarHeight
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            color: Theme.surface
-
+            // ── 3. GLOBAL BOTTOM NAVIGATION (Full width across window) ─────────
             Rectangle {
-                height: 1
-                color: Theme.alpha(Theme.textSecondary, 0.20)
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-            }
+                id: globalBottomNav
+                Layout.fillWidth: true
+                Layout.preferredHeight: Theme.navBarHeight
+                color: Theme.surface
+                z: 10
 
-            Row {
-                id: navRow
-                spacing: 6
-                anchors.centerIn: parent
+                Rectangle {
+                    height: 1
+                    color: Theme.alpha(Theme.textSecondary, 0.20)
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                }
 
-                readonly property int buttonWidth:
-                    Math.floor((navBar.width - 2 * Theme.spacing - 4 * spacing) / 5)
+                Row {
+                    id: navRow
+                    spacing: 6
+                    anchors.centerIn: parent
 
-                Repeater {
-                    model: window.pageTitles
+                    readonly property int buttonWidth:
+                        Math.floor((globalBottomNav.width - 2 * Theme.spacing - (window.pageTitles.length - 1) * spacing) / window.pageTitles.length)
 
-                    NavigationButton {
-                        required property int index
-                        required property string modelData
+                    Repeater {
+                        model: window.pageTitles
 
-                        width: navRow.buttonWidth
-                        height: Theme.navButtonHeight
-                        text: modelData
-                        iconName: window.pageIcons[index]
-                        selected: window.currentPage === index
-                        onClicked: window.currentPage = index
+                        NavigationButton {
+                            required property int index
+                            required property string modelData
+
+                            width: navRow.buttonWidth
+                            height: Theme.navButtonHeight
+                            text: modelData
+                            iconName: window.pageIcons[index]
+                            selected: window.currentPage === index
+                            onClicked: window.currentPage = index
+                        }
                     }
                 }
             }
@@ -521,6 +704,16 @@ Window {
             onShowDiagnosticRequested: window.showDiagnostic()
             onSwitchToWindowedRequested: window.enterWindowedMode()
             onReturnToOperationRequested: window.leaveWindowedMode()
+        }
+
+        // Làm mờ phần mềm khi panel không hỗ trợ WMI/DDC brightness
+        Rectangle {
+            anchors.fill: parent
+            color: "#000000"
+            opacity: DisplayBrightness.overlayOpacity
+            visible: opacity > 0.001
+            z: 1000
+            enabled: false
         }
     }
 }

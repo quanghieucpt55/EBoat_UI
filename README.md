@@ -78,12 +78,16 @@ EBoatHMI/
 │       └── ConfirmActionDialog.qml  # Dialog xác nhận 2 bước
 │
 ├── deploy/
-│   ├── EBoatHMI/                # Thư mục đóng gói (windeployqt + exe + vcruntime)
+│   ├── EBoatHMI_Setup_v1.0.exe  # File cài đặt .exe độc lập (chuyển sang máy khác bấm chạy)
+│   ├── EBoatHMI_v1.0_Portable.zip # File ZIP portable (giải nén dùng ngay, không cần cài đặt)
+│   ├── EBoatHMI/                # Thư mục chạy độc lập (windeployqt + exe + WebEngine + vcruntime)
 │   │   ├── appEBoatHMI.exe
 │   │   ├── start_kiosk.bat      # Chạy chế độ kiosk fullscreen
-│   │   ├── start_dev.bat        # Chạy chế độ development (cửa sổ)
-│   │   └── setup_autostart.bat  # Cài autostart qua Task Scheduler
-│   └── EBoatHMI_v1.0_ypc.zip   # File đóng gói gửi lên YPC
+│   │   ├── start_development.bat # Chạy chế độ cửa sổ (1024x768)
+│   │   ├── setup_autostart.bat  # Cài tự khởi động cùng Windows
+│   │   ├── remove_autostart.bat # Gỡ tự khởi động
+│   │   └── README_HUONG_DAN.txt # Hướng dẫn sử dụng tiếng Việt
+│   └── installer.iss            # Kịch bản đóng gói Inno Setup 6
 │
 └── tools/                       # Script PowerShell hỗ trợ dev
 ```
@@ -326,10 +330,14 @@ HoldToUnlock → PIN Dialog → Menu → Confirm Dialog
 - `MaintenanceManager::installLogCapture()` có thể che QML errors khi debug.
 - Nếu app crash không rõ lý do, thử comment out dòng này trong `main.cpp`.
 
-### Deploy YPC
-- File deploy: `deploy/EBoatHMI_v1.0_ypc.zip`
-- Giải nén → chạy `start_kiosk.bat` để fullscreen, `start_dev.bat` để cửa sổ.
-- Autostart: chạy `setup_autostart.bat` (cần quyền Admin) để đăng ký Task Scheduler.
+### Deploy & Đóng gói chuyển sang máy khác
+- **File Setup `.exe`:** `deploy/EBoatHMI_Setup_v1.0.exe` (chỉ cần gửi file này sang máy khác, bấm cài đặt/chạy).
+- **File Portable `.zip`:** `deploy/EBoatHMI_v1.0_Portable.zip` (giải nén ra là chạy ngay, không cần cài đặt).
+- **Thư mục chạy trực tiếp:** `deploy/EBoatHMI/`
+  + Chạy Kiosk: `start_kiosk.bat` (hoặc chạy trực tiếp `appEBoatHMI.exe`).
+  + Chạy Cửa sổ: `start_development.bat`.
+  + Tự khởi động cùng Windows: `setup_autostart.bat`.
+  + Hủy tự khởi động: `remove_autostart.bat`.
 
 ---
 

@@ -86,13 +86,19 @@ CMakeLists.txt.user*
 # Deploy / release packages
 /deploy/
 
-# Screenshot files (dev automation)
+# Screenshot files (dev automation) — nhưng giữ lại assets/
 *.png
 *.jpg
 *.jpeg
+!assets/**/*.png
+!assets/**/*.jpg
 
 # Tools/scripts (internal dev only)
 /tools/
 
 # importedcontent (Figma imports, not needed)
 /importedcontent/
+
+# Temporary runtime logs
+*.log
+launch_log.txt

@@ -2,11 +2,7 @@ import QtQuick
 import EBoatHMI
 
 /*!
-    Open arc gauge shared by the speed and energy clusters.
-
-    The glow is faked with a wider, low opacity copy of the progress stroke so
-    that no blur or ShaderEffect is needed. Angles follow the Canvas
-    convention: 0 points right, positive values turn clockwise.
+    Open arc gauge — track stroke mảnh, progress cyan; tâm vẽ = tâm canvas vuông.
 */
 Item {
     id: root
@@ -17,29 +13,39 @@ Item {
 
     property real startAngleDeg: 135
     property real sweepDeg: 270
-    // Sweeps counter clockwise, used to mirror the right hand cluster.
     property bool mirrored: false
 
     property real thickness: 14
     property color progressColor: Theme.accent
-    property color trackColor: Theme.alpha(Theme.textSecondary, 0.18)
+    property color trackColor: Theme.alpha(Theme.textSecondary, 0.22)
     property int tickCount: 0
+    property int minorTicksPerMajor: 0
+    /*! Dương = co vào trong, âm = đẩy ra ngoài (dùng chồng nhiều vòng). */
+    property real radiusOffset: 0
+    /*! Chấm đầu mũi progress — tắt với vòng phụ cho gọn. */
+    property bool showEndpoint: true
 
     readonly property real ratio: Math.max(0, Math.min(1, (value - from) / (to - from)))
-
-    // Animated stand-in for ratio, so the needle glides instead of stepping
-    // every time the telemetry tick lands.
     property real sweptRatio: ratio
+    /*! Tắt khi cạnh WebEngine — tránh Canvas + Behavior tranh GPU */
+    property bool animateValue: true
 
     Behavior on sweptRatio {
+        enabled: root.animateValue
         NumberAnimation {
             duration: Theme.animNormal
             easing.type: Easing.OutCubic
         }
     }
 
-    onSweptRatioChanged: arc.requestPaint()
+    onSweptRatioChanged:    arc.requestPaint()
     onProgressColorChanged: arc.requestPaint()
+    onTrackColorChanged:    arc.requestPaint()
+    onTickCountChanged:     arc.requestPaint()
+    onRadiusOffsetChanged:  arc.requestPaint()
+    onShowEndpointChanged:  arc.requestPaint()
+    onWidthChanged:         arc.requestPaint()
+    onHeightChanged:        arc.requestPaint()
 
     Canvas {
         id: arc
@@ -50,44 +56,76 @@ Item {
             const ctx = getContext("2d")
             ctx.reset()
 
+            // Tâm hình học của widget (widget phải vuông khi đặt trong thẻ)
             const cx = width / 2
             const cy = height / 2
-            const radius = Math.min(width, height) / 2 - root.thickness / 2 - 3
+            const edgePad = root.thickness / 2 + 8
+            const radius = Math.min(width, height) / 2 - edgePad - root.radiusOffset
             if (radius <= 0)
                 return
 
             const start = root.startAngleDeg * Math.PI / 180
             const sweep = root.sweepDeg * Math.PI / 180 * (root.mirrored ? -1 : 1)
+            const halfT = root.thickness / 2
+            const innerR = radius - halfT
+            const steps = 144
 
-            // ── Track — drawn as a filled annular sector (donut segment) ──
-            // Using fill instead of stroke eliminates all lineCap artefacts:
-            // no rounded bumps (round) and no flat diagonal cuts (butt).
-            // The shape is just the geometric ring between outerR and innerR.
-            const outerR = radius + root.thickness / 2
-            const innerR = radius - root.thickness / 2
-            const endAngle = start + sweep
+            function angleAt(t) {
+                return start + sweep * t
+            }
 
-            ctx.fillStyle = root.trackColor
+            function point(r, a) {
+                return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) }
+            }
+
+            // Track mảnh — stroke only, butt (đối xứng hai đầu)
+            ctx.strokeStyle = root.trackColor
+            ctx.lineWidth   = root.thickness
+            ctx.lineCap     = "butt"
+            ctx.lineJoin    = "round"
             ctx.beginPath()
-            // Outer edge: forward
-            ctx.arc(cx, cy, outerR, start, endAngle, root.mirrored)
-            // Inner edge: reverse (closes the donut)
-            ctx.arc(cx, cy, innerR, endAngle, start, !root.mirrored)
-            ctx.closePath()
-            ctx.fill()
+            for (let i = 0; i <= steps; ++i) {
+                const p = point(radius, angleAt(i / steps))
+                if (i === 0)
+                    ctx.moveTo(p.x, p.y)
+                else
+                    ctx.lineTo(p.x, p.y)
+            }
+            ctx.stroke()
 
-            // ── Tick marks ─────────────────────────────────────────────────
             if (root.tickCount > 1) {
-                ctx.strokeStyle = Theme.alpha(Theme.textSecondary, 0.28)
-                ctx.lineWidth   = 1.5
-                ctx.lineCap     = "butt"
-                const tickInner = innerR - 4
-                for (let i = 0; i < root.tickCount; ++i) {
-                    const a = start + sweep * (i / (root.tickCount - 1))
+                const majorInner = innerR - 7
+                const minorInner = innerR - 4
+                const majors = root.tickCount
+                const minors = Math.max(0, root.minorTicksPerMajor)
+
+                for (let i = 0; i < majors; ++i) {
+                    const tMajor = i / (majors - 1)
+                    const aM = angleAt(tMajor)
+                    const p0 = point(innerR - 1, aM)
+                    const p1 = point(majorInner, aM)
+                    ctx.strokeStyle = Theme.alpha(Theme.textSecondary, 0.55)
+                    ctx.lineWidth = 1.6
+                    ctx.lineCap = "butt"
                     ctx.beginPath()
-                    ctx.moveTo(cx + innerR * Math.cos(a),        cy + innerR * Math.sin(a))
-                    ctx.lineTo(cx + tickInner * Math.cos(a),     cy + tickInner * Math.sin(a))
+                    ctx.moveTo(p0.x, p0.y)
+                    ctx.lineTo(p1.x, p1.y)
                     ctx.stroke()
+
+                    if (minors > 0 && i < majors - 1) {
+                        for (let m = 1; m <= minors; ++m) {
+                            const t = tMajor + (1 / (majors - 1)) * (m / (minors + 1))
+                            const a = angleAt(t)
+                            const q0 = point(innerR - 1, a)
+                            const q1 = point(minorInner, a)
+                            ctx.strokeStyle = Theme.alpha(Theme.textSecondary, 0.28)
+                            ctx.lineWidth = 1.1
+                            ctx.beginPath()
+                            ctx.moveTo(q0.x, q0.y)
+                            ctx.lineTo(q1.x, q1.y)
+                            ctx.stroke()
+                        }
+                    }
                 }
             }
 
@@ -95,30 +133,28 @@ Item {
             if (swept <= 0.002)
                 return
 
-            const end = start + sweep * swept
-
-            // ── Glow halo — wider stroke, low opacity ─────────────────────
-            ctx.lineCap     = "round"
+            const progSteps = Math.max(10, Math.round(steps * swept))
+            ctx.lineCap = "round"
+            ctx.lineJoin = "round"
             ctx.strokeStyle = root.progressColor
-            ctx.globalAlpha = 0.16
-            ctx.lineWidth   = root.thickness + 12
+            ctx.lineWidth = root.thickness
             ctx.beginPath()
-            ctx.arc(cx, cy, radius, start, end, root.mirrored)
+            for (let i = 0; i <= progSteps; ++i) {
+                const p = point(radius, angleAt(swept * (i / progSteps)))
+                if (i === 0)
+                    ctx.moveTo(p.x, p.y)
+                else
+                    ctx.lineTo(p.x, p.y)
+            }
             ctx.stroke()
 
-            // ── Progress arc — solid, rounded end cap ─────────────────────
-            ctx.globalAlpha = 1.0
-            ctx.lineWidth   = root.thickness
-            ctx.beginPath()
-            ctx.arc(cx, cy, radius, start, end, root.mirrored)
-            ctx.stroke()
-
-            // ── Bright dot at the sweep head ──────────────────────────────
-            ctx.fillStyle = Theme.textPrimary
-            ctx.beginPath()
-            ctx.arc(cx + radius * Math.cos(end), cy + radius * Math.sin(end),
-                    root.thickness * 0.30, 0, 2 * Math.PI)
-            ctx.fill()
+            if (root.showEndpoint) {
+                const tip = point(radius, angleAt(swept))
+                ctx.fillStyle = Theme.textPrimary
+                ctx.beginPath()
+                ctx.arc(tip.x, tip.y, root.thickness * 0.30, 0, 2 * Math.PI)
+                ctx.fill()
+            }
         }
     }
 }

@@ -80,7 +80,7 @@ Item {
             const ctx = getContext("2d")
             ctx.reset()
 
-            ctx.fillStyle = "#071523"
+            ctx.fillStyle = "#071822"
             ctx.fillRect(0, 0, width, height)
 
             const cx = width / 2

@@ -463,7 +463,10 @@ int MaintenanceManager::exitApplication()
         return Denied;
     }
     qInfo("Maintenance: exit to Windows confirmed");
-    QTimer::singleShot(300, QCoreApplication::instance(), &QCoreApplication::quit);
+    // Kiosk thay Explorer làm Winlogon shell — phải mở desktop trước khi thoát,
+    // nếu không màn hình đen (đặc biệt khi app được relaunch ngoài eboat_shell.bat).
+    AppMode::instance()->ensureDesktopShell();
+    QTimer::singleShot(4000, QCoreApplication::instance(), &QCoreApplication::quit);
     return Performed;
 }
 

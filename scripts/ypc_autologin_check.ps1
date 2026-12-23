@@ -1,0 +1,10 @@
+$w = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+Write-Output ("AutoAdminLogon=" + $w.AutoAdminLogon)
+Write-Output ("DefaultUserName=" + $w.DefaultUserName)
+Write-Output ("DefaultDomainName=" + $w.DefaultDomainName)
+Write-Output ("ForceAutoLogon=" + $w.ForceAutoLogon)
+Write-Output ("HasDefaultPassword=" + [bool]$w.DefaultPassword)
+$lock = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization' -ErrorAction SilentlyContinue
+Write-Output ("NoLockScreen=" + $lock.NoLockScreen)
+Write-Output ("User=" + $env:USERNAME)
+Get-LocalUser | ForEach-Object { Write-Output ("LocalUser:" + $_.Name + " Enabled=" + $_.Enabled) }

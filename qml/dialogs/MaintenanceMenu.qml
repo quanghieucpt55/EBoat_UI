@@ -272,7 +272,7 @@ Item {
                 width: parent.width
                 iconName: "wrench"
                 label: qsTr("TRANG CHẨN ĐOÁN")
-                detail: qsTr("Xem log, trạng thái CAN/GPS/4G, phiên bản hệ thống")
+                detail: qsTr("Xem log, trạng thái CAN/GPS/mạng, phiên bản hệ thống")
                 rowEnabled: !root.pinChangeForced
                 onActivated: root.diagnosticRequested()
             }

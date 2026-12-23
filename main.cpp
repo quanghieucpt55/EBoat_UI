@@ -1,10 +1,32 @@
 #include "maintenancemanager.h"
+#include "maptileprovider.h"
+
+#ifdef EBOATHMI_HAVE_WEBENGINE
+#include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#include <QByteArray>
+#endif
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
 
 int main(int argc, char *argv[])
 {
+    // D3D11 — mượt hơn cho Qt Quick + WebEngine trên Windows
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+
+#ifdef EBOATHMI_HAVE_WEBENGINE
+    // Bật GPU raster cho Chromium nhúng (tránh chậm hơn Chrome desktop nhiều lần)
+    if (qEnvironmentVariableIsEmpty("QTWEBENGINE_CHROMIUM_FLAGS")) {
+        qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
+                "--enable-gpu-rasterization "
+                "--enable-zero-copy "
+                "--ignore-gpu-blocklist "
+                "--enable-features=CanvasOopRasterization");
+    }
+    QtWebEngineQuick::initialize();
+#endif
     QGuiApplication app(argc, argv);
 
     QGuiApplication::setApplicationName(QStringLiteral("EBoat HMI"));
@@ -15,6 +37,9 @@ int main(int argc, char *argv[])
     // Installed before the engine so start-up messages are captured too.
     MaintenanceManager::installLogCapture();
 
+    // Kho ô bản đồ phải được tạo trên luồng GUI (sau khi đã đặt tên ứng dụng).
+    MapTileCache::instance();
+
     // The window mode comes from the AppMode singleton, which reads the
     // command line itself, so nothing needs to be injected here.
     QQmlApplicationEngine engine;
@@ -24,6 +49,7 @@ int main(int argc, char *argv[])
         &app,
         []() { QCoreApplication::exit(-1); },
         Qt::QueuedConnection);
+    engine.addImageProvider(QStringLiteral("maptile"), new MapTileProvider());
     engine.loadFromModule("EBoatHMI", "Main");
 
     return QGuiApplication::exec();

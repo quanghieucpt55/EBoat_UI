@@ -1,522 +1,604 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
+import QtQuick.Layouts
 import EBoatHMI
 
 /*!
-    Bản đồ hành trình — bố cục hai cột: canvas bản đồ (74 %) + bảng điều hướng (26 %).
-
-    Dữ liệu thực tế: latitude, longitude, headingDeg, speedKmh, gpsConnected
-    đều lấy trực tiếp từ Telemetry singleton.
+    Trang BẢN ĐỒ — bản đồ hàng hải thật (trái) + cột thông số hành trình (phải):
+    LA BÀN · TỐC ĐỘ & HÀNH TRÌNH · VỊ TRÍ GPS.
 */
 Item {
     id: root
 
-    readonly property int gap:        8
-    readonly property int rightW:     Math.round(width * 0.26)
-    readonly property int mapW:       width - rightW - gap
+    readonly property int pad: 10
+    readonly property int gap: 10
+    readonly property int rightW: Math.max(216, Math.min(264, Math.round((width - 2 * pad - gap) * 0.285)))
+    readonly property int mapW: width - 2 * pad - gap - rightW
 
-    // ══════════════════════════════════════════════════════ MAP CANVAS ════
+    readonly property real maxSpeed: Theme.displaySpeedMax(30)
+    readonly property real headingNorm: ((Math.round(Telemetry.headingDeg) % 360) + 360) % 360
 
-    Rectangle {
-        id: mapArea
-        x:      0
-        y:      0
-        width:  root.mapW
-        height: root.height
-        color:  "#081B2A"
-        radius: Theme.radiusSmall
+    readonly property color rangeTone: Telemetry.batterySoc < 10 ? Theme.danger
+                                     : Telemetry.batterySoc < 20 ? Theme.warning
+                                     : Theme.green
+
+    readonly property color tripTone: Telemetry.tripState === 2 ? Theme.green
+                                    : Telemetry.tripState === 3 ? Theme.warning
+                                    : Telemetry.tripState === 1 ? Theme.cyan
+                                    : Theme.cardLabel
+
+    function formatDistanceM(meters) {
+        if (meters < 1000)
+            return Math.round(meters) + " m"
+        return (meters / 1000).toFixed(2) + " km"
+    }
+
+    function formatDurationS(totalSec) {
+        const s = Math.max(0, Math.floor(totalSec))
+        const h = Math.floor(s / 3600)
+        const m = Math.floor((s % 3600) / 60)
+        const sec = s % 60
+        if (h > 0)
+            return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0")
+        return String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0")
+    }
+
+    // ── Thành phần dùng lại ───────────────────────────────────────────────
+    component CardFrame: Rectangle {
+        default property alias content: inner.data
+
+        radius: 10
         border.width: 1
-        border.color: Theme.borderSubtle
-        clip: true
-
-        // Core simulated chart — keeps its own track + vessel drawing.
-        MapPlaceholder {
-            anchors.fill:    parent
-            latitude:        Telemetry.latitude
-            longitude:       Telemetry.longitude
-            headingDeg:      Telemetry.headingDeg
-            metersPerPixel:  1.2
-            showCoordOverlay:   false
-            showNorthIndicator: false
+        border.color: Theme.alpha(Theme.cyan, 0.38)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#0F2637" }
+            GradientStop { position: 1.0; color: "#0A1B28" }
         }
 
-        // ── GPS status badge — top-left ───────────────────────────────────
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            height: 2
+            radius: 1
+            color: Theme.alpha(Theme.cyan, 0.55)
+        }
+
+        Item {
+            id: inner
+            anchors.fill: parent
+        }
+    }
+
+    component CardHeader: Item {
+        id: head
+
+        property string iconName: ""
+        property string title: ""
+        property string badge: ""
+        property color badgeColor: Theme.cyan
+
+        height: 24
+
         Row {
-            anchors.left:    parent.left
-            anchors.top:     parent.top
-            anchors.margins: 10
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
             spacing: 5
 
-            StatusDot {
-                level:    Telemetry.gpsConnected ? "ok" : "err"
-                animated: !Telemetry.gpsConnected
+            HmiIcon {
                 anchors.verticalCenter: parent.verticalCenter
+                name: head.iconName
+                tint: Theme.cyan
+                width: 16
+                height: 16
             }
 
             Text {
-                text:            Telemetry.gpsConnected ? qsTr("GPS") : qsTr("MẤT GPS")
-                color:           Telemetry.gpsConnected ? Theme.green : Theme.red
-                font.pixelSize:  Theme.fontNano
-                font.bold:       true
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(20, (badgePill.visible ? badgePill.x : head.width) - 16 - 5 - 6)
+                elide: Text.ElideRight
+                text: head.title
+                color: Theme.cardLabel
+                font.family: Theme.fontFamily
+                font.pixelSize: 11
+                font.bold: true
+                font.letterSpacing: 0.7
             }
         }
 
-        // ── North indicator — top-right ───────────────────────────────────
         Rectangle {
-            width:  30
-            height: 30
-            radius: 15
-            color:  Theme.alpha(Theme.surface, 0.80)
-            border.color: Theme.borderSubtle
-            border.width: 1
-            anchors.right:   parent.right
-            anchors.top:     parent.top
-            anchors.margins: 10
-
-            Text {
-                anchors.centerIn: parent
-                text:            "N"
-                color:           Theme.cyan
-                font.pixelSize:  Theme.fontLabel
-                font.bold:       true
-            }
-        }
-
-        // ── Coordinate mini-overlay — bottom-left ─────────────────────────
-        Rectangle {
-            anchors.left:   parent.left
-            anchors.bottom: parent.bottom
-            anchors.margins: 10
-            width:  coordText.implicitWidth + 16
-            height: coordText.implicitHeight + 10
-            radius: Theme.radiusSmall
-            color:  Theme.alpha(Theme.surface, 0.75)
-
-            Text {
-                id: coordText
-                anchors.centerIn: parent
-                color:           Theme.textSecondary
-                font.pixelSize:  Theme.fontNano
-                lineHeight:      1.35
-                text: Telemetry.latitude.toFixed(5) + "° N\n"
-                    + Telemetry.longitude.toFixed(5) + "° E"
-            }
-        }
-
-        // ── Simulation indicator — bottom-right ───────────────────────────
-        Rectangle {
-            visible: Telemetry.simulated
-            anchors.right:  parent.right
-            anchors.bottom: parent.bottom
-            anchors.margins: 10
-            width:  simText.implicitWidth + 14
+            id: badgePill
+            visible: head.badge.length > 0
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
             height: 20
-            radius: 4
-            color:  Theme.alpha(Theme.amber, 0.12)
+            radius: 10
+            width: badgeText.implicitWidth + 12
+            color: Theme.alpha(head.badgeColor, 0.16)
             border.width: 1
-            border.color: Theme.alpha(Theme.amber, 0.35)
+            border.color: Theme.alpha(head.badgeColor, 0.65)
 
             Text {
-                id: simText
+                id: badgeText
                 anchors.centerIn: parent
-                text:            qsTr("DỮ LIỆU MÔ PHỎNG")
-                color:           Theme.amber
-                font.pixelSize:  9
-                font.letterSpacing: 1.0
+                text: head.badge
+                color: head.badgeColor
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+                font.bold: true
+                font.letterSpacing: 0.3
             }
         }
     }
 
-    // ══════════════════════════════════════════════════ NAV DATA PANEL ════
+    component InsetBox: Rectangle {
+        id: box
+        property string label: ""
+        property string value: ""
+        property color valueColor: Theme.cardValue
 
-    // ══════════════════════════════════════════════════ NAV DATA PANEL ════
-    // Full-height right column — no TechnicalPanel wrapper, custom layout.
+        radius: 7
+        color: "#07141F"
+        border.width: 1
+        border.color: Theme.alpha(Theme.cyan, 0.18)
 
-    Item {
-        id: navPanel
-        x:      root.mapW + root.gap
-        y:      0
-        width:  root.rightW
-        height: root.height
-
-        // Subtle panel background
-        Rectangle {
-            anchors.fill: parent
-            color:   Theme.surface
-            radius:  Theme.radiusSmall
-            border.width: 1
-            border.color: Theme.borderSubtle
-        }
-
-        // ── Section: HƯỚNG ĐI ─────────────────────────────────────────────
-        Item {
-            id: headingSection
-            anchors.top:   parent.top
-            anchors.left:  parent.left
+        Column {
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
             anchors.right: parent.right
-            anchors.topMargin: 16
-            height: compassSize + headingRow.height + cardinalText.height + 26
+            anchors.leftMargin: 4
+            anchors.rightMargin: 4
+            spacing: 2
 
-            readonly property int compassSize: 118
-
-            // Label
             Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: parent.top
-                text:  qsTr("HƯỚNG ĐI")
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontNano
-                font.family:    Theme.fontFamily
-                font.letterSpacing: 2.0
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: box.label
+                color: Theme.cardLabel
+                font.family: Theme.fontFamily
+                font.pixelSize: 9
+                font.bold: true
+                font.letterSpacing: 0.4
             }
 
-            // Compass rose — large, centred
-            Canvas {
-                id: compassCanvas
-                width:  headingSection.compassSize
-                height: headingSection.compassSize
-                anchors.horizontalCenter: parent.horizontalCenter
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: box.value
+                color: box.valueColor
+                font.family: Theme.fontFamily
+                font.pixelSize: 14
+                font.bold: true
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.sidebarMid
+    }
+
+    // ═════════════════════════ BẢN ĐỒ (trái) ═════════════════════════
+    Rectangle {
+        id: mapCard
+        x: root.pad
+        y: root.pad
+        width: root.mapW
+        height: root.height - 2 * root.pad
+        radius: 8
+        color: "#071822"
+        clip: true
+
+        MarineMapCanvas {
+            id: marineMap
+            anchors.fill: parent
+            boatLatitude: Telemetry.latitude
+            boatLongitude: Telemetry.longitude
+            headingDeg: Telemetry.headingDeg
+            speedKmh: Telemetry.speedKmh
+            gpsConnected: Telemetry.gpsConnected
+            networkConnected: Telemetry.panelNetworkConnected
+            simulated: Telemetry.simulated
+            tripId: Telemetry.tripId
+            tripActive: Telemetry.tripState >= 2
+            hasStartPoint: Telemetry.tripHasStartPoint
+            startLat: Telemetry.tripStartLat
+            startLon: Telemetry.tripStartLon
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 8
+            color: "transparent"
+            border.width: 1
+            border.color: Theme.alpha(Theme.cyan, 0.38)
+        }
+    }
+
+    // ═════════════════════════ CỘT THÔNG SỐ (phải) ═════════════════════════
+    ColumnLayout {
+        x: root.pad + root.mapW + root.gap
+        y: root.pad
+        width: root.rightW
+        height: root.height - 2 * root.pad
+        spacing: 8
+
+        // ── LA BÀN ────────────────────────────────────────────────────
+        CardFrame {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 196
+
+            CardHeader {
+                id: compassHeader
+                anchors.left: parent.left
+                anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.topMargin: 18
+                anchors.margins: 12
+                anchors.topMargin: 14
+                iconName: "compass"
+                title: qsTr("LA BÀN")
+                badge: [qsTr("BẮC"), qsTr("Đ.BẮC"), qsTr("ĐÔNG"), qsTr("Đ.NAM"),
+                        qsTr("NAM"), qsTr("T.NAM"), qsTr("TÂY"), qsTr("T.BẮC")][
+                           Math.round(root.headingNorm / 45) % 8]
+            }
+
+            Canvas {
+                id: compass
+
+                readonly property real dia: Math.max(112, Math.min(parent.width - 24,
+                                                                   parent.height - 26 - 14 - 6 - 38 - 12))
+                property real heading: Telemetry.headingDeg
+
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: compassHeader.bottom
+                anchors.topMargin: 8
+                width: dia
+                height: dia
                 antialiasing: true
 
-                property real heading: Telemetry.headingDeg
-                onHeadingChanged:    requestPaint()
+                onHeadingChanged: requestPaint()
+                onWidthChanged: requestPaint()
                 Component.onCompleted: requestPaint()
 
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.reset()
-                    const cx = width  / 2
+                    const cx = width / 2
                     const cy = height / 2
-                    const ro = width  / 2 - 2    // outer radius
-                    const ri = ro - 14           // inner radius (ring width = 14)
+                    const R = width / 2 - 3
 
-                    // ── Background disc ───────────────────────────────────
-                    ctx.fillStyle = "rgba(6,19,31,0.85)"
-                    ctx.beginPath(); ctx.arc(cx, cy, ro, 0, 2*Math.PI); ctx.fill()
+                    // Mặt số
+                    const g = ctx.createRadialGradient(cx, cy, R * 0.45, cx, cy, R)
+                    g.addColorStop(0, "#0B2233")
+                    g.addColorStop(1, "#051019")
+                    ctx.fillStyle = g
+                    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.fill()
 
-                    // ── Outer ring ────────────────────────────────────────
-                    ctx.strokeStyle = "rgba(23,60,80,0.90)"
-                    ctx.lineWidth = 1.5
-                    ctx.beginPath(); ctx.arc(cx, cy, ro, 0, 2*Math.PI); ctx.stroke()
-
-                    // ── Inner ring (the "bezel") ──────────────────────────
-                    ctx.strokeStyle = "rgba(23,60,80,0.50)"
+                    ctx.strokeStyle = "rgba(36,199,217,0.30)"
+                    ctx.lineWidth = 5
+                    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.stroke()
+                    ctx.strokeStyle = "rgba(36,199,217,0.85)"
+                    ctx.lineWidth = 1.6
+                    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.stroke()
+                    ctx.strokeStyle = "rgba(36,199,217,0.22)"
                     ctx.lineWidth = 1
-                    ctx.beginPath(); ctx.arc(cx, cy, ri, 0, 2*Math.PI); ctx.stroke()
+                    ctx.beginPath(); ctx.arc(cx, cy, R - 17, 0, 2 * Math.PI); ctx.stroke()
 
-                    // ── Degree ticks (every 10°, with 30° major) ──────────
-                    for (let i = 0; i < 36; i++) {
-                        const ang   = (i * 10 - 90) * Math.PI / 180
-                        const major = (i % 3 === 0)
-                        const len   = major ? 10 : 5
-                        const rOuter = ro - 2
-                        ctx.strokeStyle = major ? "rgba(120,146,165,0.55)" : "rgba(23,60,80,0.70)"
-                        ctx.lineWidth   = major ? 1.5 : 1
+                    // Vạch chia 5°
+                    for (let i = 0; i < 72; ++i) {
+                        const a = (i * 5 - 90) * Math.PI / 180
+                        const cardinal = (i % 18 === 0)
+                        const major = (i % 6 === 0)
+                        const len = cardinal ? 12 : (major ? 9 : 5)
+                        ctx.strokeStyle = cardinal ? "rgba(244,250,255,0.95)"
+                                        : major ? "rgba(156,178,194,0.85)"
+                                        : "rgba(120,146,165,0.45)"
+                        ctx.lineWidth = cardinal ? 2 : 1
                         ctx.beginPath()
-                        ctx.moveTo(cx + Math.cos(ang) * rOuter,
-                                   cy + Math.sin(ang) * rOuter)
-                        ctx.lineTo(cx + Math.cos(ang) * (rOuter - len),
-                                   cy + Math.sin(ang) * (rOuter - len))
+                        ctx.moveTo(cx + Math.cos(a) * (R - 3), cy + Math.sin(a) * (R - 3))
+                        ctx.lineTo(cx + Math.cos(a) * (R - 3 - len), cy + Math.sin(a) * (R - 3 - len))
                         ctx.stroke()
                     }
 
-                    // ── Cardinal labels (N / E / S / W) ───────────────────
-                    const cardLabels = [
-                        { a: -90, t: "N", c: "#FF5D6C" },
-                        { a:   0, t: "E", c: "rgba(120,146,165,0.70)" },
-                        { a:  90, t: "S", c: "rgba(120,146,165,0.70)" },
-                        { a: 180, t: "W", c: "rgba(120,146,165,0.70)" }
+                    // Nhãn B / Đ / N / T
+                    const labels = [
+                        { a: -90, t: "B", c: "#FF5D6C" },
+                        { a: 0,   t: "Đ", c: "#DCE8F0" },
+                        { a: 90,  t: "N", c: "#DCE8F0" },
+                        { a: 180, t: "T", c: "#DCE8F0" }
                     ]
-                    ctx.textAlign    = "center"
+                    ctx.textAlign = "center"
                     ctx.textBaseline = "middle"
-                    cardLabels.forEach(function(cl) {
-                        const ang = cl.a * Math.PI / 180
-                        const lr  = ri - 7
-                        ctx.fillStyle  = cl.c
-                        ctx.font = (cl.t === "N" ? "bold " : "") + "9px Segoe UI"
-                        ctx.fillText(cl.t,
-                            cx + Math.cos(ang) * lr,
-                            cy + Math.sin(ang) * lr)
-                    })
+                    ctx.font = "bold " + Math.max(11, Math.round(R * 0.15)) + "px Segoe UI"
+                    for (let k = 0; k < labels.length; ++k) {
+                        const la = labels[k].a * Math.PI / 180
+                        ctx.fillStyle = labels[k].c
+                        ctx.fillText(labels[k].t, cx + Math.cos(la) * (R - 29), cy + Math.sin(la) * (R - 29))
+                    }
 
-                    // ── North half-needle (red, fixed at top) ─────────────
-                    const nAng = -Math.PI / 2
-                    ctx.strokeStyle = "rgba(255,93,108,0.80)"
-                    ctx.lineWidth = 2.5
-                    ctx.lineCap  = "round"
+                    // Dấu Bắc đỏ ở 12 giờ
+                    ctx.fillStyle = "#FF5D6C"
                     ctx.beginPath()
-                    ctx.moveTo(cx, cy)
-                    ctx.lineTo(cx + Math.cos(nAng) * (ri - 18), cy + Math.sin(nAng) * (ri - 18))
-                    ctx.stroke()
-                    // South half (grey)
-                    ctx.strokeStyle = "rgba(120,146,165,0.40)"
-                    ctx.lineWidth = 2
-                    ctx.beginPath()
-                    ctx.moveTo(cx, cy)
-                    ctx.lineTo(cx + Math.cos(nAng + Math.PI) * (ri - 18),
-                               cy + Math.sin(nAng + Math.PI) * (ri - 18))
-                    ctx.stroke()
-
-                    // ── Heading needle (cyan, rotates) ────────────────────
-                    const hAng = (compassCanvas.heading - 90) * Math.PI / 180
-                    const nLen = ri - 14
-
-                    // Needle body
-                    ctx.strokeStyle = Theme.cyan
-                    ctx.lineWidth = 2.5
-                    ctx.lineCap  = "round"
-                    ctx.beginPath()
-                    ctx.moveTo(cx + Math.cos(hAng + Math.PI) * 6,
-                               cy + Math.sin(hAng + Math.PI) * 6)
-                    ctx.lineTo(cx + Math.cos(hAng) * nLen,
-                               cy + Math.sin(hAng) * nLen)
-                    ctx.stroke()
-                    // Needle head arrowhead
-                    const aAng1 = hAng + 2.5
-                    const aAng2 = hAng - 2.5
-                    ctx.fillStyle = Theme.cyan
-                    ctx.beginPath()
-                    ctx.moveTo(cx + Math.cos(hAng) * nLen, cy + Math.sin(hAng) * nLen)
-                    ctx.lineTo(cx + Math.cos(aAng1) * (nLen - 10), cy + Math.sin(aAng1) * (nLen - 10))
-                    ctx.lineTo(cx + Math.cos(aAng2) * (nLen - 10), cy + Math.sin(aAng2) * (nLen - 10))
+                    ctx.moveTo(cx, cy - R + 14)
+                    ctx.lineTo(cx - 6, cy - R + 2)
+                    ctx.lineTo(cx + 6, cy - R + 2)
                     ctx.closePath(); ctx.fill()
 
-                    // ── Centre pivot ──────────────────────────────────────
-                    ctx.fillStyle = "rgba(241,247,250,0.90)"
-                    ctx.beginPath(); ctx.arc(cx, cy, 4, 0, 2*Math.PI); ctx.fill()
-                    ctx.strokeStyle = "rgba(6,19,31,1)"
-                    ctx.lineWidth = 1
-                    ctx.stroke()
+                    // Kim hướng mũi tàu
+                    const h = (compass.heading - 90) * Math.PI / 180
+                    const L = R - 24
+                    const w = 6
+                    const nx = Math.cos(h)
+                    const ny = Math.sin(h)
+                    const px = -ny
+                    const py = nx
+
+                    ctx.strokeStyle = "rgba(36,199,217,0.25)"
+                    ctx.lineWidth = 9
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.moveTo(cx, cy); ctx.lineTo(cx + nx * L, cy + ny * L); ctx.stroke()
+
+                    // đuôi kim (tối)
+                    ctx.fillStyle = "#17394D"
+                    ctx.beginPath()
+                    ctx.moveTo(cx + px * w, cy + py * w)
+                    ctx.lineTo(cx - nx * L * 0.42, cy - ny * L * 0.42)
+                    ctx.lineTo(cx - px * w, cy - py * w)
+                    ctx.closePath(); ctx.fill()
+
+                    // đầu kim (sáng)
+                    ctx.fillStyle = "#2FE0F2"
+                    ctx.beginPath()
+                    ctx.moveTo(cx + nx * L, cy + ny * L)
+                    ctx.lineTo(cx + px * w, cy + py * w)
+                    ctx.lineTo(cx - px * w, cy - py * w)
+                    ctx.closePath(); ctx.fill()
+
+                    // trục
+                    ctx.fillStyle = "#F4FAFF"
+                    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, 2 * Math.PI); ctx.fill()
+                    ctx.fillStyle = "#06131C"
+                    ctx.beginPath(); ctx.arc(cx, cy, 2, 0, 2 * Math.PI); ctx.fill()
                 }
             }
 
-            // ── Heading numeric (hero value below compass) ─────────────
-            Row {
-                id: headingRow
+            Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: compassCanvas.bottom
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 10
+                text: String(root.headingNorm).padStart(3, "0") + "°"
+                color: Theme.cardValue
+                font.family: Theme.fontFamily
+                font.pixelSize: 28
+                font.bold: true
+                font.letterSpacing: 2
+            }
+        }
+
+        // ── HÀNH TRÌNH & TỐC ĐỘ (3 thông số chuẩn từ VCU) ─────────────
+        CardFrame {
+            id: speedCard
+            Layout.fillWidth: true
+            Layout.preferredHeight: 196
+            Layout.minimumHeight: 196
+
+            CardHeader {
+                id: speedHeader
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
                 anchors.topMargin: 10
-                spacing: 4
+                iconName: "gauge"
+                title: qsTr("HÀNH TRÌNH")
+                badge: Telemetry.tripStateText
+                badgeColor: root.tripTone
+            }
+
+            Item {
+                id: speedRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: speedHeader.bottom
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.topMargin: 4
+                height: speedValue.implicitHeight
 
                 Text {
-                    id: headingVal
-                    text:  Telemetry.headingDeg.toFixed(0)
-                    color: Theme.textPrimary
-                    font.pixelSize: Theme.fontDisplay  // 34px — prominent
-                    font.bold:      true
-                    font.family:    Theme.fontFamily
+                    id: speedValue
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    text: Theme.displaySpeed(Telemetry.speedKmh).toFixed(1)
+                    color: Telemetry.speedKmh > 0.5 ? Theme.cyan : Theme.cardValue
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 24
+                    font.bold: true
                 }
-                Column {
-                    anchors.bottom: headingVal.bottom
-                    anchors.bottomMargin: 6
-                    spacing: 0
-                    Text {
-                        text:  "°"
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontBody
-                        font.family:    Theme.fontFamily
+
+                Text {
+                    id: speedUnitLbl
+                    anchors.left: speedValue.right
+                    anchors.leftMargin: 6
+                    anchors.baseline: speedValue.baseline
+                    text: Theme.speedUnit()
+                    color: Theme.cardLabel
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 11
+                    font.bold: true
+                    font.letterSpacing: 0.6
+                }
+            }
+
+            Rectangle {
+                id: speedBar
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: speedRow.bottom
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.topMargin: 4
+                height: 6
+                radius: 3
+                color: Theme.alpha(Theme.cardLabel, 0.22)
+
+                Rectangle {
+                    height: parent.height
+                    radius: 3
+                    width: Math.max(0, Math.min(1, Theme.displaySpeed(Telemetry.speedKmh) / root.maxSpeed))
+                           * parent.width
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: "#24C7D9" }
+                        GradientStop { position: 1.0; color: "#34DFA0" }
                     }
                 }
             }
 
-            // Cardinal direction label
-            Text {
-                id: cardinalText
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: headingRow.bottom
-                anchors.topMargin: 2
-                text: ["B","ĐB","Đ","ĐN","N","TN","T","TB"][
-                          Math.round(Telemetry.headingDeg / 45) % 8]
-                color:          Theme.textSecondary
-                font.pixelSize: Theme.fontNano
-                font.letterSpacing: 2.0
-                font.family:    Theme.fontFamily
-            }
-        }
+            Grid {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 10
+                columns: 2
+                columnSpacing: 6
+                rowSpacing: 6
 
-        // ── Divider ────────────────────────────────────────────────────────
-        ThinDivider {
-            id: div1
-            anchors.top:   headingSection.bottom
-            anchors.topMargin: 12
-            anchors.left:  parent.left
-            anchors.right: parent.right
-            anchors.leftMargin:  12
-            anchors.rightMargin: 12
-        }
-
-        // ── Section: TỐC ĐỘ ───────────────────────────────────────────────
-        Item {
-            id: speedSection
-            anchors.top:   div1.bottom
-            anchors.topMargin: 12
-            anchors.left:  parent.left
-            anchors.right: parent.right
-            anchors.leftMargin:  14
-            anchors.rightMargin: 14
-            height: speedLabel.height + speedRow.height + 6
-
-            Text {
-                id: speedLabel
-                text:  qsTr("TỐC ĐỘ")
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontNano
-                font.family:    Theme.fontFamily
-                font.letterSpacing: 2.0
-            }
-
-            Row {
-                id: speedRow
-                anchors.top: speedLabel.bottom
-                anchors.topMargin: 6
-                spacing: 5
-
-                Text {
-                    id: speedVal
-                    text:  Telemetry.speedKmh.toFixed(1)
-                    color: Telemetry.speedKmh > 0 ? Theme.cyan : Theme.textPrimary
-                    font.pixelSize: Theme.fontDisplay
-                    font.bold:      true
-                    font.family:    Theme.fontFamily
-                    Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                InsetBox {
+                    width: (parent.width - 6) / 2
+                    height: 44
+                    label: qsTr("ĐÃ ĐI")
+                    value: root.formatDistanceM(Telemetry.tripDistanceM)
+                    valueColor: Telemetry.tripDistanceM > 0 ? Theme.cyan : Theme.cardValue
                 }
-                Text {
-                    text:  "km/h"
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontNano
-                    font.family:    Theme.fontFamily
-                    anchors.bottom: speedVal.bottom
-                    anchors.bottomMargin: 4
+
+                InsetBox {
+                    width: (parent.width - 6) / 2
+                    height: 44
+                    label: qsTr("CÁCH ĐIỂM ĐẦU")
+                    value: Telemetry.tripDistFromStartValid
+                           ? root.formatDistanceM(Telemetry.tripDistFromStartM)
+                           : "—"
+                    valueColor: Telemetry.tripDistFromStartValid ? Theme.cardValue : Theme.cardLabel
+                }
+
+                InsetBox {
+                    width: (parent.width - 6) / 2
+                    height: 44
+                    label: qsTr("THỜI GIAN")
+                    value: root.formatDurationS(Telemetry.tripDurationSec)
+                }
+
+                InsetBox {
+                    width: (parent.width - 6) / 2
+                    height: 44
+                    label: qsTr("TẦM XA PIN")
+                    value: Telemetry.remainingRangeKm.toFixed(0) + " km"
+                    valueColor: root.rangeTone
                 }
             }
         }
 
-        // ── Divider ────────────────────────────────────────────────────────
-        ThinDivider {
-            id: div2
-            anchors.top:   speedSection.bottom
-            anchors.topMargin: 12
-            anchors.left:  parent.left
-            anchors.right: parent.right
-            anchors.leftMargin:  12
-            anchors.rightMargin: 12
-        }
+        // ── VỊ TRÍ GPS ─────────────────────────────────────────────────
+        CardFrame {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 122
+            Layout.minimumHeight: 122
 
-        // ── Section: VỊ TRÍ ───────────────────────────────────────────────
-        Item {
-            id: posSection
-            anchors.top:   div2.bottom
-            anchors.topMargin: 12
-            anchors.left:  parent.left
-            anchors.right: parent.right
-            anchors.leftMargin:  14
-            anchors.rightMargin: 14
-            height: posLabel.height + latRow.height + lonRow.height + 14
-
-            Text {
-                id: posLabel
-                text:  qsTr("VỊ TRÍ")
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontNano
-                font.family:    Theme.fontFamily
-                font.letterSpacing: 2.0
+            CardHeader {
+                id: gpsHeader
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 12
+                anchors.topMargin: 12
+                iconName: "gps"
+                title: qsTr("TỌA ĐỘ")
+                badge: Telemetry.gpsConnected ? qsTr("GPS OK") : qsTr("MẤT GPS")
+                badgeColor: Telemetry.gpsConnected ? Theme.green : Theme.warning
             }
 
-            // LAT row
-            Item {
-                id: latRow
-                anchors.top: posLabel.bottom
+            Column {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: gpsHeader.bottom
+                anchors.margins: 12
                 anchors.topMargin: 8
-                anchors.left:  parent.left
-                anchors.right: parent.right
-                height: 18
-                Text {
-                    text:  "LAT"
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontNano
-                    font.family:    Theme.fontFamily
-                    anchors.left:            parent.left
-                    anchors.verticalCenter:  parent.verticalCenter
-                }
-                Text {
-                    text:  Telemetry.latitude.toFixed(5) + "° N"
-                    color: Theme.textPrimary
-                    font.pixelSize: Theme.fontMicro
-                    font.bold:      true
-                    font.family:    Theme.fontFamily
-                    anchors.right:           parent.right
-                    anchors.verticalCenter:  parent.verticalCenter
-                }
-            }
+                spacing: 6
 
-            // LON row
-            Item {
-                id: lonRow
-                anchors.top: latRow.bottom
-                anchors.topMargin: 6
-                anchors.left:  parent.left
-                anchors.right: parent.right
-                height: 18
-                Text {
-                    text:  "LON"
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontNano
-                    font.family:    Theme.fontFamily
-                    anchors.left:            parent.left
-                    anchors.verticalCenter:  parent.verticalCenter
+                Rectangle {
+                    width: parent.width
+                    height: 32
+                    radius: 7
+                    color: "#07141F"
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.cyan, 0.18)
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("VĨ ĐỘ")
+                        color: Theme.cardLabel
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        font.bold: true
+                        font.letterSpacing: 1.0
+                    }
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Math.abs(marineMap.effectiveBoatLat).toFixed(5)
+                              + (marineMap.effectiveBoatLat >= 0 ? "° N" : "° S")
+                        color: Theme.cardValue
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
                 }
-                Text {
-                    text:  Telemetry.longitude.toFixed(5) + "° E"
-                    color: Theme.textPrimary
-                    font.pixelSize: Theme.fontMicro
-                    font.bold:      true
-                    font.family:    Theme.fontFamily
-                    anchors.right:           parent.right
-                    anchors.verticalCenter:  parent.verticalCenter
+
+                Rectangle {
+                    width: parent.width
+                    height: 32
+                    radius: 7
+                    color: "#07141F"
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.cyan, 0.18)
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("KINH ĐỘ")
+                        color: Theme.cardLabel
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        font.bold: true
+                        font.letterSpacing: 1.0
+                    }
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Math.abs(marineMap.effectiveBoatLon).toFixed(5)
+                              + (marineMap.effectiveBoatLon >= 0 ? "° E" : "° W")
+                        color: Theme.cardValue
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
                 }
-            }
-        }
-
-        // ── Divider ────────────────────────────────────────────────────────
-        ThinDivider {
-            id: div3
-            anchors.top:   posSection.bottom
-            anchors.topMargin: 12
-            anchors.left:  parent.left
-            anchors.right: parent.right
-            anchors.leftMargin:  12
-            anchors.rightMargin: 12
-        }
-
-        // ── Section: TRẠNG THÁI GPS ────────────────────────────────────────
-        Row {
-            anchors.top:  div3.bottom
-            anchors.topMargin: 12
-            anchors.left: parent.left
-            anchors.leftMargin: 14
-            spacing: 8
-
-            StatusDot {
-                level:    Telemetry.gpsConnected ? "ok" : "err"
-                animated: !Telemetry.gpsConnected
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            Text {
-                text:  "GPS"
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontNano
-                font.family:    Theme.fontFamily
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            Text {
-                text:  Telemetry.gpsConnected ? qsTr("Kết nối") : qsTr("Mất tín hiệu")
-                color: Telemetry.gpsConnected ? Theme.green : Theme.red
-                font.pixelSize: Theme.fontNano
-                font.bold:      true
-                font.family:    Theme.fontFamily
-                anchors.verticalCenter: parent.verticalCenter
             }
         }
     }

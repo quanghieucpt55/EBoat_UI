@@ -1,358 +1,806 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import EBoatHMI
 
 /*!
-    Centre visualization for the Energy page.
-
-    Draws silhouettes of the three powertrain components (battery pack,
-    inverter/controller, motor) connected by a flowing energy line.
-    Canvas-only — no assets, no emoji, no external resources.
-
-    Discharge: particles flow left→right (battery → controller → motor).
-    Charging:  label "NGUỒN NGOÀI" appears left of battery; no particle on
-               BĐK→ĐC connection (motor is idle during shore charge).
-    Standby:   static line, no particles.
+    Sơ đồ dòng năng lượng trong khung CardFrame:
+    Sạc ngoài (trên-trái), Năng lượng mặt trời (dưới-trái),
+    Pin (giữa), Động lực: Bộ điều khiển + Động cơ (phải).
+    Thanh tiêu đề: trạng thái dòng năng lượng + ước tính thời gian + cách điện IMD.
 */
 Item {
     id: root
 
-    property real powerKw:      0       // motorPowerKw — may be negative
-    property bool isCharging:   false
-    property bool isDischarging: false
+    property bool driveActive: false
+    property bool shoreActive: false
+    property bool solarActive: false
+    property bool regenActive: false
+    property bool batteryCharging: false
+    property bool unknownCharge: false
+    property string chargeSource: "none"
+    property string statusNote: ""
 
-    // ── Particle animation ─────────────────────────────────────────────────
-    property real phase: 0.0
+    property real motorPowerKw: 0
+    property bool motorPowerValid: false
+    property real shorePowerKw: 0
+    property bool shorePowerValid: false
+    property real solarPowerKw: 0
+    property bool solarPowerValid: false
+    property real batteryPowerKw: 0
+    property real batterySoc: 0
 
-    Timer {
-        interval: 30
-        running:  root.isDischarging || root.isCharging
-        repeat:   true
-        onTriggered: {
-            root.phase = (root.phase + 0.016) % 1.0
-            diagram.requestPaint()
-        }
-        onRunningChanged: if (!running) diagram.requestPaint()
+    property bool chargePlugConnected: false
+    property bool contactorOn: false
+    property real driverVoltage: 0
+    property real driverCurrent: 0
+    property real motorRpm: 0
+    property bool mosChargeOn: false
+    property bool mosDischargeOn: false
+    property bool mosBalanceOn: false
+    property int cellCount: 0
+    property int cellDeltaMv: 0
+    property string runtimeText: ""
+    property int imdPosKohm: 0
+    property int imdNegKohm: 0
+    property bool imdFault: false
+
+    property real phase: 0
+    signal batteryTapped()
+
+    readonly property color ivory: "#F1EEE6"
+    readonly property color subtle: "#9FB3C2"
+    readonly property color idleArt: "#A7B9C6"
+    readonly property color driveColor: Theme.cyan
+    readonly property color chargeColor: Theme.green
+
+    readonly property bool anyFlow: driveActive || shoreActive || solarActive || regenActive
+    readonly property bool discharging: !batteryCharging && Telemetry.batteryCurrent > 0.5
+
+    readonly property color socColor: batterySoc < 10 ? Theme.danger
+                                    : batterySoc < 20 ? Theme.warning
+                                    : Theme.green
+
+    readonly property string packStatus: {
+        if (batteryCharging)
+            return qsTr("ĐANG NẠP")
+        if (discharging)
+            return qsTr("ĐANG XẢ")
+        return qsTr("SẴN SÀNG")
     }
 
-    // Repaint when charge state changes
-    onIsChargingChanged:    diagram.requestPaint()
-    onIsDischargingChanged: diagram.requestPaint()
-    onPowerKwChanged:       diagram.requestPaint()
+    readonly property color packStatusColor: batteryCharging ? chargeColor
+                                           : discharging ? driveColor
+                                           : subtle
 
-    // ── Power readout — centred at top portion, linked to flow ─────────────
-    Column {
-        id: powerReadout
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: 8
-        spacing: 1
+    // ── Khung thẻ đồng bộ với trang Bản đồ ───────────────────────────────
+    Rectangle {
+        anchors.fill: parent
+        radius: 10
+        border.width: 1
+        border.color: Theme.alpha(Theme.cyan, 0.38)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#0F2637" }
+            GradientStop { position: 1.0; color: "#0A1B28" }
+        }
+    }
+
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        height: 2
+        radius: 1
+        color: Theme.alpha(Theme.cyan, 0.55)
+    }
+
+    Timer {
+        interval: 40
+        running: root.anyFlow && root.visible
+        repeat: true
+        onTriggered: {
+            root.phase = (root.phase + 0.012) % 1.0
+            wires.requestPaint()
+        }
+        onRunningChanged: wires.requestPaint()
+    }
+
+    onDriveActiveChanged: wires.requestPaint()
+    onShoreActiveChanged: wires.requestPaint()
+    onSolarActiveChanged: wires.requestPaint()
+    onRegenActiveChanged: wires.requestPaint()
+    onUnknownChargeChanged: wires.requestPaint()
+
+    // Chip tròn nhỏ (tiêu đề)
+    component Chip: Rectangle {
+        id: chip
+        property string text: ""
+        property color tone: Theme.green
+
+        height: 26
+        radius: 13
+        width: chipRow.width + 22
+        color: "#07141F"
+        border.width: 1
+        border.color: Theme.alpha(chip.tone, 0.65)
+
+        Row {
+            id: chipRow
+            anchors.centerIn: parent
+            spacing: 6
+
+            Rectangle {
+                width: 8
+                height: 8
+                radius: 4
+                color: chip.tone
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: chip.text
+                color: Theme.cardValue
+                font.family: Theme.fontFamily
+                font.pixelSize: 12
+                font.bold: true
+            }
+        }
+    }
+
+    // Đèn trạng thái MOS BMS
+    component MosChip: Rectangle {
+        id: mos
+        property string text: ""
+        property bool on: false
+
+        height: 18
+        radius: 9
+        width: mosRow.width + 14
+        color: "#07141F"
+        border.width: 1
+        border.color: Theme.alpha(mos.on ? Theme.green : root.idleArt, mos.on ? 0.65 : 0.35)
+
+        Row {
+            id: mosRow
+            anchors.centerIn: parent
+            spacing: 4
+
+            Rectangle {
+                width: 6
+                height: 6
+                radius: 3
+                color: mos.on ? Theme.green : Theme.alpha(root.idleArt, 0.5)
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: mos.text
+                color: mos.on ? Theme.cardValue : root.subtle
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+                font.bold: true
+            }
+        }
+    }
+
+    // Một thiết bị: hình vector trực tiếp trên nền, tên + thông số bên dưới
+    component Device: Item {
+        id: dev
+        property string iconName: ""
+        property real iconSize: 64
+        property string label: ""
+        property string valueText: ""
+        property string subText: ""
+        property color subColor: root.subtle
+        property bool active: false
+        property color accent: root.driveColor
+
+        readonly property real iconCenterY: 32
+        readonly property real iconLeft: (width - iconSize) / 2
+        readonly property real iconRight: (width + iconSize) / 2
+
+        height: subLbl.y + subLbl.height
+
+        // Vòng sáng nền khi thiết bị đang hoạt động
+        Rectangle {
+            visible: dev.active
+            x: (dev.width - width) / 2
+            y: dev.iconCenterY - height / 2
+            width: dev.iconSize * 1.15
+            height: width
+            radius: width / 2
+            color: Theme.alpha(dev.accent, 0.12)
+        }
+
+        EnergyFlowIcon {
+            x: dev.iconLeft
+            y: dev.iconCenterY - dev.iconSize / 2
+            width: dev.iconSize
+            height: dev.iconSize
+            name: dev.iconName
+            tint: dev.active ? dev.accent : root.idleArt
+            fillAlpha: dev.active ? 0.18 : 0.10
+        }
 
         Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: qsTr("CÔNG SUẤT TỨC THỜI")
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontNano
+            id: nameLbl
+            x: 3
+            y: 70
+            width: dev.width - 6
+            horizontalAlignment: Text.AlignHCenter
+            text: dev.label
+            color: root.ivory
             font.family: Theme.fontFamily
-            font.letterSpacing: 1.4
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            lineHeight: 0.95
+        }
+
+        Text {
+            id: valueLbl
+            x: 3
+            y: nameLbl.y + nameLbl.height + 2
+            width: dev.width - 6
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            visible: dev.valueText.length > 0
+            height: visible ? implicitHeight : 0
+            text: dev.valueText
+            color: dev.active ? dev.accent : root.subtle
+            font.family: Theme.fontFamily
+            font.pixelSize: 14
+            font.bold: true
+        }
+
+        Text {
+            id: subLbl
+            x: 3
+            y: valueLbl.y + valueLbl.height + 1
+            width: dev.width - 6
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            visible: dev.subText.length > 0
+            height: visible ? implicitHeight : 0
+            text: dev.subText
+            color: dev.subColor
+            font.family: Theme.fontFamily
+            font.pixelSize: 11
+            font.bold: true
+        }
+    }
+
+    // ── Thanh tiêu đề ─────────────────────────────────────────────────────
+    Item {
+        id: header
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: 16
+        anchors.rightMargin: 14
+        anchors.topMargin: 12
+        height: 42
+
+        Column {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(80, parent.width - chipRow.width - 16)
+            spacing: 3
+
+            Text {
+                width: parent.width
+                text: qsTr("DÒNG NĂNG LƯỢNG")
+                color: Theme.cardLabel
+                font.family: Theme.fontFamily
+                font.pixelSize: 11
+                font.bold: true
+                font.letterSpacing: 1.2
+            }
+
+            Text {
+                width: parent.width
+                elide: Text.ElideRight
+                text: root.statusNote.length > 0 ? root.statusNote : root.packStatus
+                color: Theme.cardValue
+                font.family: Theme.fontFamily
+                font.pixelSize: 13
+                font.bold: true
+            }
         }
 
         Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 4
+            id: chipRow
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
 
-            Text {
-                id: powerNum
-                text: root.powerKw.toFixed(1)
-                color: root.isCharging    ? Theme.normal
-                     : root.isDischarging ? Theme.accent
-                     :                      Theme.textSecondary
-                font.pixelSize: 40
-                font.bold: true
-                font.family: Theme.fontFamily
-
-                Behavior on color { ColorAnimation { duration: Theme.animFast } }
+            Chip {
+                visible: root.runtimeText.length > 0
+                text: root.runtimeText
+                tone: root.batteryCharging ? Theme.green : Theme.cyan
             }
 
-            Text {
-                text: qsTr("kW")
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontMicro
-                font.family: Theme.fontFamily
-                anchors.baseline: powerNum.baseline
+            Chip {
+                tone: root.imdFault ? Theme.danger : Theme.green
+                text: root.imdFault ? qsTr("IMD LỖI")
+                      : ((root.imdPosKohm > 0 || root.imdNegKohm > 0)
+                         ? qsTr("IMD OK · %1 kΩ").arg(Math.min(root.imdPosKohm, root.imdNegKohm))
+                         : qsTr("IMD OK"))
             }
         }
     }
 
-    // ── Main Canvas ─────────────────────────────────────────────────────────
-    Canvas {
-        id: diagram
-        anchors {
-            left:   parent.left
-            right:  parent.right
-            top:    parent.top
-            topMargin: 80
-            bottom: parent.bottom
-            bottomMargin: 12
-        }
-        antialiasing: true
+    // ── Vùng sơ đồ ────────────────────────────────────────────────────────
+    Item {
+        id: stage
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 4
+        anchors.rightMargin: 4
+        anchors.topMargin: 60
+        anchors.bottomMargin: 6
 
-        onPaint: {
-            const ctx = getContext("2d")
-            ctx.reset()
+        readonly property real gapMin: 44
+        readonly property real batHalf: 98
+        readonly property real srcHalf: Math.min(width * 0.18, width * 0.34 - batHalf - gapMin)
+        readonly property real driveHalf: Math.min(width * 0.145 - 6, width * 0.355 - batHalf - gapMin)
 
-            const W = width
-            const H = height
+        readonly property real artW: 146
+        readonly property real artH: 70
+        readonly property real artDepth: 1
 
-            // ─── Subtle background plate behind the powertrain ───────────
-            ctx.fillStyle = "rgba(12,28,44,0.55)"
-            const plateR = 12
-            const plateX = W * 0.04; const plateY = H * 0.18
-            const plateW = W * 0.92; const plateH = H * 0.65
-            ctx.beginPath()
-            ctx.moveTo(plateX + plateR, plateY)
-            ctx.lineTo(plateX + plateW - plateR, plateY)
-            ctx.arcTo(plateX + plateW, plateY,         plateX + plateW, plateY + plateR,         plateR)
-            ctx.lineTo(plateX + plateW, plateY + plateH - plateR)
-            ctx.arcTo(plateX + plateW, plateY + plateH, plateX + plateW - plateR, plateY + plateH, plateR)
-            ctx.lineTo(plateX + plateR, plateY + plateH)
-            ctx.arcTo(plateX,           plateY + plateH, plateX,           plateY + plateH - plateR, plateR)
-            ctx.lineTo(plateX, plateY + plateR)
-            ctx.arcTo(plateX,           plateY,          plateX + plateR, plateY,                  plateR)
-            ctx.closePath()
-            ctx.fill()
-            ctx.strokeStyle = "rgba(23,60,80,0.4)"; ctx.lineWidth = 1; ctx.stroke()
+        readonly property real axisY: height * 0.42
+        readonly property real srcSpread: height * 0.22
+        readonly property real iconCy: 32
 
-            // ─── Layout constants ───────────────────────────────────────
-            // Three nodes horizontally centred, evenly spaced
-            const nW    = 72    // node icon width
-            const nH    = 72    // node icon height
-            const gap   = Math.floor((W - 3 * nW) / 4)
-            const n0cx  = gap + nW / 2           // battery centre x
-            const n1cx  = 2 * gap + 1.5 * nW     // controller centre x
-            const n2cx  = 3 * gap + 2.5 * nW     // motor centre x
-            const ncy   = H * 0.52               // node centre y — slightly below mid
-            const n0x   = n0cx - nW / 2
-            const n1x   = n1cx - nW / 2
-            const n2x   = n2cx - nW / 2
-            const ny    = ncy - nH / 2
+        readonly property real srcCx: width * 0.17
+        readonly property real batCx: width * 0.50
+        readonly property real driveCx: width * 0.855
 
-            // Segment endpoints (outer edges of adjacent nodes)
-            const seg1x0 = n0cx + nW / 2
-            const seg1x1 = n1cx - nW / 2
-            const seg2x0 = n1cx + nW / 2
-            const seg2x1 = n2cx - nW / 2
+        onWidthChanged: wires.requestPaint()
+        onHeightChanged: wires.requestPaint()
 
-            const tintIdle   = Theme.borderSubtle
-            const tintActive = root.isCharging ? Theme.normal : Theme.accent
+        Canvas {
+            id: wires
+            anchors.fill: parent
+            z: 0
+            antialiasing: true
 
-            // ─── Helper: rounded rect ────────────────────────────────────
-            function rrect(x, y, w, h, r) {
-                ctx.beginPath()
-                ctx.moveTo(x + r, y)
-                ctx.lineTo(x + w - r, y)
-                ctx.arcTo(x + w, y,       x + w, y + r,       r)
-                ctx.lineTo(x + w, y + h - r)
-                ctx.arcTo(x + w, y + h,   x + w - r, y + h,   r)
-                ctx.lineTo(x + r, y + h)
-                ctx.arcTo(x,     y + h,   x,     y + h - r,   r)
-                ctx.lineTo(x,     y + r)
-                ctx.arcTo(x,     y,       x + r, y,            r)
-                ctx.closePath()
+            function polyLen(p) {
+                let total = 0
+                for (let i = 0; i < p.length - 1; i++)
+                    total += Math.hypot(p[i + 1].x - p[i].x, p[i + 1].y - p[i].y)
+                return total
             }
 
-            // ─── Flow lines (drawn before icons so icons appear on top) ──
-            const lineActive = root.isDischarging || root.isCharging
-
-            // Base track line
-            ctx.lineWidth = 2.5
-            ctx.lineCap = "round"
-            ctx.strokeStyle = lineActive ? Theme.alpha(tintActive, 0.22) : "rgba(23,58,80,0.55)"
-            ctx.beginPath(); ctx.moveTo(seg1x0, ncy); ctx.lineTo(seg1x1, ncy); ctx.stroke()
-            ctx.beginPath(); ctx.moveTo(seg2x0, ncy); ctx.lineTo(seg2x1, ncy); ctx.stroke()
-
-            // Active line — brighter centre
-            if (lineActive) {
-                ctx.strokeStyle = Theme.alpha(tintActive, 0.60)
-                ctx.lineWidth = 1.5
-                ctx.beginPath(); ctx.moveTo(seg1x0, ncy); ctx.lineTo(seg1x1, ncy); ctx.stroke()
-                if (root.isDischarging) {
-                    ctx.beginPath(); ctx.moveTo(seg2x0, ncy); ctx.lineTo(seg2x1, ncy); ctx.stroke()
-                }
-            }
-
-            // ─── Energy particles (3 only, softer) ──────────────────────
-            if (lineActive) {
-                const nP = 3   // fewer particles — less decorative clutter
-                for (let i = 0; i < nP; i++) {
-                    let ph = (root.phase + i / nP) % 1.0
-                    if (root.isCharging) ph = 1.0 - ph
-
-                    const fade = Math.sin(ph * Math.PI)
-
-                    // Seg 1
-                    const px1 = seg1x0 + ph * (seg1x1 - seg1x0)
-                    ctx.fillStyle = tintActive
-                    ctx.globalAlpha = 0.9 * fade
-                    ctx.beginPath(); ctx.arc(px1, ncy, 3.5, 0, 2 * Math.PI); ctx.fill()
-                    // Soft glow ring
-                    ctx.globalAlpha = 0.25 * fade
-                    ctx.beginPath(); ctx.arc(px1, ncy, 7, 0, 2 * Math.PI); ctx.fill()
-
-                    // Seg 2 — only when discharging
-                    if (root.isDischarging) {
-                        const px2 = seg2x0 + ph * (seg2x1 - seg2x0)
-                        ctx.globalAlpha = 0.9 * fade
-                        ctx.beginPath(); ctx.arc(px2, ncy, 3.5, 0, 2 * Math.PI); ctx.fill()
-                        ctx.globalAlpha = 0.25 * fade
-                        ctx.beginPath(); ctx.arc(px2, ncy, 7, 0, 2 * Math.PI); ctx.fill()
+            function pointAt(p, d) {
+                for (let i = 0; i < p.length - 1; i++) {
+                    const len = Math.hypot(p[i + 1].x - p[i].x, p[i + 1].y - p[i].y)
+                    if (d <= len || i === p.length - 2) {
+                        const u = len > 0 ? Math.min(1, d / len) : 0
+                        return { x: p[i].x + (p[i + 1].x - p[i].x) * u,
+                                 y: p[i].y + (p[i + 1].y - p[i].y) * u }
                     }
+                    d -= len
                 }
-                ctx.globalAlpha = 1.0
+                return p[p.length - 1]
             }
 
-            // ─── Node: BATTERY PACK (PIN) ────────────────────────────────
-            {
-                const x = n0x; const y = ny
-                const active = root.isDischarging || root.isCharging
-                const alpha  = active ? 1.0 : 0.45
-
-                // Body fill (dark, slightly lighter than background)
-                ctx.fillStyle = active ? "rgba(10,35,55,0.85)" : "rgba(10,25,40,0.6)"
-                ctx.globalAlpha = alpha
-                rrect(x, y + 8, nW - 6, nH - 16, 5); ctx.fill()
-
-                // Body stroke
-                ctx.strokeStyle = active ? tintActive : tintIdle
-                ctx.lineWidth = 2
-                rrect(x, y + 8, nW - 6, nH - 16, 5); ctx.stroke()
-
-                // Terminal nub (filled)
-                const nubX = x + nW - 6
-                const nubY = y + 8 + (nH - 16) / 2 - 7
-                ctx.fillStyle = active ? tintActive : tintIdle
-                ctx.globalAlpha = alpha * 0.7
-                rrect(nubX, nubY, 5, 14, 2); ctx.fill()
-                ctx.globalAlpha = alpha
-
-                // Internal cell segments (3 lines) — thicker
-                ctx.strokeStyle = active ? Theme.alpha(tintActive, 0.5) : "rgba(23,60,80,0.55)"
-                ctx.lineWidth = 1.5
-                for (let ci = 1; ci <= 3; ci++) {
-                    const lx = x + ci * ((nW - 6) / 4)
-                    ctx.beginPath()
-                    ctx.moveTo(lx, y + 10); ctx.lineTo(lx, y + nH - 10); ctx.stroke()
-                }
-                ctx.globalAlpha = 1.0
-            }
-
-            // ─── Node: CONTROLLER / INVERTER (BỘ ĐK) ───────────────────
-            {
-                const x = n1x; const y = ny
-                const active = root.isDischarging || root.isCharging
-                const alpha  = active ? 1.0 : 0.45
-                const mx = x + nW / 2; const my = y + nH / 2
-
-                // Diamond fill
-                ctx.fillStyle = active ? "rgba(10,35,55,0.85)" : "rgba(10,25,40,0.6)"
-                ctx.globalAlpha = alpha
+            function arrowHead(ctx, p, color) {
+                const a = p[p.length - 2], b = p[p.length - 1]
+                const ang = Math.atan2(b.y - a.y, b.x - a.x)
+                const L = 8, W = 4.5
+                ctx.fillStyle = color
                 ctx.beginPath()
-                ctx.moveTo(mx, y); ctx.lineTo(x + nW, my); ctx.lineTo(mx, y + nH); ctx.lineTo(x, my)
-                ctx.closePath(); ctx.fill()
-
-                // Diamond stroke
-                ctx.strokeStyle = active ? tintActive : tintIdle
-                ctx.lineWidth = 2
-                ctx.stroke()
-
-                // Sine-wave symbol inside (power conversion)
-                ctx.strokeStyle = active ? Theme.alpha(tintActive, 0.75) : Theme.alpha(tintIdle, 0.50)
-                ctx.lineWidth = 1.8
-                ctx.globalAlpha = alpha
-                ctx.beginPath()
-                ctx.moveTo(mx - 15, my)
-                ctx.bezierCurveTo(mx - 10, my - 10, mx - 5, my - 10, mx, my)
-                ctx.bezierCurveTo(mx + 5,  my + 10, mx + 10, my + 10, mx + 15, my)
-                ctx.stroke()
-                ctx.globalAlpha = 1.0
+                ctx.moveTo(b.x, b.y)
+                ctx.lineTo(b.x - L * Math.cos(ang) + W * Math.sin(ang),
+                           b.y - L * Math.sin(ang) - W * Math.cos(ang))
+                ctx.lineTo(b.x - L * Math.cos(ang) - W * Math.sin(ang),
+                           b.y - L * Math.sin(ang) + W * Math.cos(ang))
+                ctx.closePath()
+                ctx.fill()
             }
 
-            // ─── Node: MOTOR (ĐỘNG CƠ) ───────────────────────────────────
-            {
-                const x = n2x; const y = ny
-                const active = root.isDischarging
-                const alpha  = active ? 1.0 : 0.62   // 0.62 idle so motor stays visible when charging
-                const mx = x + nW / 2; const my = y + nH / 2
+            function tracePath(ctx, body) {
+                ctx.beginPath()
+                ctx.moveTo(body[0].x, body[0].y)
+                for (let i = 1; i < body.length; i++)
+                    ctx.lineTo(body[i].x, body[i].y)
+            }
 
-                // Outer circle fill
-                ctx.fillStyle = active ? "rgba(10,35,55,0.85)" : "rgba(10,25,40,0.6)"
-                ctx.globalAlpha = alpha
-                ctx.beginPath(); ctx.arc(mx, my, nW / 2, 0, 2 * Math.PI); ctx.fill()
+            // state: "active" | "idle" | "unknown"
+            function link(ctx, p, state, color) {
+                const active = state === "active"
+                const lineColor = active ? Theme.alpha(color, 0.9)
+                                         : Theme.alpha(root.idleArt, state === "unknown" ? 0.42 : 0.48)
+                const total = polyLen(p)
+                const body = p.slice(0, p.length - 1)
+                body.push(pointAt(p, Math.max(0, total - 6)))
+                body.reverse()
 
-                // Outer stroke
-                ctx.strokeStyle = active ? tintActive : tintIdle
-                ctx.lineWidth = 2
-                ctx.beginPath(); ctx.arc(mx, my, nW / 2, 0, 2 * Math.PI); ctx.stroke()
-
-                // Stator slots (4 lines)
-                ctx.strokeStyle = active ? Theme.alpha(tintActive, 0.45) : "rgba(23,60,80,0.45)"
-                ctx.lineWidth = 1.5
-                for (let si = 0; si < 4; si++) {
-                    const sa = si * Math.PI / 2
-                    const r1 = nW / 2 - 2; const r2 = nW / 4 + 4
-                    ctx.beginPath()
-                    ctx.moveTo(mx + Math.cos(sa) * r1, my + Math.sin(sa) * r1)
-                    ctx.lineTo(mx + Math.cos(sa) * r2, my + Math.sin(sa) * r2)
+                if (active) {
+                    // Quầng sáng mờ phía dưới nét chính
+                    ctx.setLineDash([])
+                    ctx.strokeStyle = Theme.alpha(color, 0.18)
+                    ctx.lineWidth = 7
+                    tracePath(ctx, body)
                     ctx.stroke()
                 }
 
-                // Rotor (solid filled circle)
-                ctx.fillStyle = active ? Theme.alpha(tintActive, 0.30) : "rgba(12,28,44,0.8)"
-                ctx.globalAlpha = active ? 1.0 : 0.45
-                ctx.beginPath(); ctx.arc(mx, my, nW / 5, 0, 2 * Math.PI); ctx.fill()
-                ctx.strokeStyle = active ? tintActive : tintIdle
-                ctx.lineWidth = 1.5
-                ctx.beginPath(); ctx.arc(mx, my, nW / 5, 0, 2 * Math.PI); ctx.stroke()
+                ctx.strokeStyle = lineColor
+                ctx.lineWidth = active ? 2.6 : 2.0
+                ctx.setLineDash(state === "unknown" ? [5, 5] : [])
+                tracePath(ctx, body)
+                ctx.stroke()
+                ctx.setLineDash([])
+                arrowHead(ctx, p, lineColor)
 
+                if (!active || total < 20)
+                    return
+                for (let k = 0; k < 3; k++) {
+                    const t = (root.phase * Math.max(1, total / 90) + k / 3) % 1.0
+                    const q = pointAt(p, t * (total - 10))
+                    ctx.globalAlpha = 0.9 * Math.sin(t * Math.PI)
+                    ctx.fillStyle = color
+                    ctx.beginPath()
+                    ctx.arc(q.x, q.y, 3, 0, Math.PI * 2)
+                    ctx.fill()
+                }
                 ctx.globalAlpha = 1.0
             }
 
-            // ─── Labels below icons ──────────────────────────────────────
-            ctx.fillStyle = Theme.textSecondary
-            ctx.font = "bold " + Theme.fontNano + "px sans-serif"
-            ctx.textAlign = "center"
-            ctx.globalAlpha = 0.85
-            ctx.fillText("PIN",     n0cx, ny + nH + 18)
-            ctx.fillText("BỘ ĐK",  n1cx, ny + nH + 18)
-            ctx.fillText("ĐỘNG CƠ", n2cx, ny + nH + 18)
-            ctx.globalAlpha = 1.0
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                ctx.lineCap = "round"
+                ctx.lineJoin = "round"
 
-            // ─── "NGUỒN NGOÀI" label when charging ───────────────────────
-            // Placed ABOVE the battery icon, inside the plate, to avoid canvas-edge clipping.
-            if (root.isCharging) {
-                const labelY = ny - 16   // above battery top
-                ctx.fillStyle = Theme.normal
-                ctx.font = "bold " + Theme.fontNano + "px Segoe UI, sans-serif"
-                ctx.textAlign = "center"
-                ctx.globalAlpha = 0.90
-                ctx.fillText("NGUỒN NGOÀI", n0cx, labelY)
-                // Short vertical dashed arrow pointing down into battery
-                ctx.strokeStyle = Theme.normal
-                ctx.lineWidth = 1.5
-                ctx.globalAlpha = 0.60
-                ctx.setLineDash([3, 3])
-                ctx.beginPath()
-                ctx.moveTo(n0cx, labelY + 3)
-                ctx.lineTo(n0cx, ny + 2)
-                ctx.stroke()
-                ctx.setLineDash([])
-                // Arrowhead (pointing down)
-                ctx.globalAlpha = 0.80
-                ctx.beginPath()
-                ctx.moveTo(n0cx, ny + 2)
-                ctx.lineTo(n0cx - 5, ny - 5)
-                ctx.moveTo(n0cx, ny + 2)
-                ctx.lineTo(n0cx + 5, ny - 5)
-                ctx.stroke()
-                ctx.globalAlpha = 1.0
+                const pad = 6
+                const artL = battery.x + (battery.width - stage.artW) / 2
+                const artR = artL + stage.artW
+                const faceTop = battery.y + stage.artDepth
+                const faceH = stage.artH - stage.artDepth
+                const inShoreY = faceTop + faceH * 0.32
+                const inSolarY = faceTop + faceH * 0.68
+                const outY = faceTop + faceH * 0.5
+                const srcRight = shoreCluster.x + shoreCluster.width
+                const elbowL = (srcRight + artL) / 2
+                const srcState = function(active) {
+                    return root.unknownCharge ? "unknown" : (active ? "active" : "idle")
+                }
+
+                // Sạc ngoài: nguồn → bộ sạc → cạnh trái pin
+                const sy = shoreCluster.y + shoreMain.iconCenterY
+                link(ctx, [{ x: shoreCluster.x + shoreMain.x + shoreMain.iconRight + pad, y: sy },
+                           { x: shoreCluster.x + shoreSub.x + shoreSub.iconLeft - pad, y: sy }],
+                     srcState(root.shoreActive), root.chargeColor)
+                link(ctx, [{ x: shoreCluster.x + shoreSub.x + shoreSub.iconRight + pad, y: sy },
+                           { x: elbowL, y: sy },
+                           { x: elbowL, y: inShoreY },
+                           { x: artL - pad, y: inShoreY }],
+                     srcState(root.shoreActive), root.chargeColor)
+
+                // Năng lượng mặt trời: tấm PV → MPPT → cạnh trái pin
+                const ly = solarCluster.y + solarMain.iconCenterY
+                link(ctx, [{ x: solarCluster.x + solarMain.x + solarMain.iconRight + pad, y: ly },
+                           { x: solarCluster.x + solarSub.x + solarSub.iconLeft - pad, y: ly }],
+                     srcState(root.solarActive), root.chargeColor)
+                link(ctx, [{ x: solarCluster.x + solarSub.x + solarSub.iconRight + pad, y: ly },
+                           { x: elbowL, y: ly },
+                           { x: elbowL, y: inSolarY },
+                           { x: artL - pad, y: inSolarY }],
+                     srcState(root.solarActive), root.chargeColor)
+
+                // Động lực: cạnh phải pin → bộ điều khiển → động cơ (ngược lại khi tái sinh)
+                const dy = driveCluster.y + driveCtrl.iconCenterY
+                const driveState = (root.driveActive || root.regenActive) ? "active" : "idle"
+                const p1 = [{ x: artR + pad, y: outY },
+                            { x: driveCluster.x + driveCtrl.x + driveCtrl.iconLeft - pad, y: dy }]
+                const p2 = [{ x: driveCluster.x + driveCtrl.x + driveCtrl.iconRight + pad, y: dy },
+                            { x: driveCluster.x + driveMotor.x + driveMotor.iconLeft - pad, y: dy }]
+                if (root.regenActive) {
+                    link(ctx, p2.slice().reverse(), driveState, root.driveColor)
+                    link(ctx, p1.slice().reverse(), driveState, root.driveColor)
+                } else {
+                    link(ctx, p1, driveState, root.driveColor)
+                    link(ctx, p2, driveState, root.driveColor)
+                }
+            }
+        }
+
+        // ── Cụm Sạc ngoài ─────────────────────────────────────────────────
+        Item {
+            id: shoreCluster
+            z: 2
+            width: stage.srcHalf * 2
+            height: Math.max(shoreMain.height, shoreSub.height)
+            x: stage.srcCx - width / 2
+            y: stage.axisY - stage.srcSpread - stage.iconCy
+            onYChanged: wires.requestPaint()
+
+            Device {
+                id: shoreMain
+                width: parent.width * 0.55
+                iconSize: 64
+                iconName: "shore"
+                label: qsTr("Nguồn sạc ngoài")
+                active: root.shoreActive || root.chargePlugConnected
+                accent: root.chargeColor
+            }
+            Device {
+                id: shoreSub
+                x: shoreMain.width
+                width: parent.width - shoreMain.width
+                iconSize: 46
+                iconName: "charger"
+                label: qsTr("Bộ sạc")
+                valueText: (root.shorePowerValid && root.shorePowerKw > 0.05)
+                           ? (root.shorePowerKw.toFixed(1) + " kW")
+                           : (root.chargePlugConnected ? qsTr("Đã cắm sạc") : qsTr("Chưa cắm"))
+                active: root.shoreActive || root.chargePlugConnected
+                accent: root.chargeColor
+            }
+        }
+
+        // ── Cụm Năng lượng mặt trời ───────────────────────────────────────
+        Item {
+            id: solarCluster
+            z: 2
+            width: stage.srcHalf * 2
+            height: Math.max(solarMain.height, solarSub.height)
+            x: stage.srcCx - width / 2
+            y: stage.axisY + stage.srcSpread - stage.iconCy
+            onYChanged: wires.requestPaint()
+
+            Device {
+                id: solarMain
+                width: parent.width * 0.55
+                iconSize: 64
+                iconName: "pv"
+                label: qsTr("Tấm pin mặt trời")
+                active: root.solarActive
+                accent: root.chargeColor
+            }
+            Device {
+                id: solarSub
+                x: solarMain.width
+                width: parent.width - solarMain.width
+                iconSize: 46
+                iconName: "mppt"
+                label: qsTr("MPPT")
+                valueText: (root.solarPowerValid && root.solarPowerKw > 0.05)
+                           ? (root.solarPowerKw.toFixed(1) + " kW")
+                           : qsTr("Chờ kết nối")
+                active: root.solarActive
+                accent: root.chargeColor
+            }
+        }
+
+        // ── Pin trung tâm ─────────────────────────────────────────────────
+        Item {
+            id: battery
+            z: 2
+            width: stage.batHalf * 2
+            height: batText.y + batText.height
+            x: stage.batCx - width / 2
+            y: stage.axisY - stage.artDepth - (stage.artH - stage.artDepth) / 2
+            onYChanged: wires.requestPaint()
+            onHeightChanged: wires.requestPaint()
+
+            // Hào quang nhẹ khi đang nạp/xả
+            Rectangle {
+                visible: root.batteryCharging || root.discharging
+                x: (parent.width - stage.artW) / 2 - 7
+                y: -6
+                width: stage.artW + 14
+                height: stage.artH + 12
+                radius: 16
+                color: Theme.alpha(root.packStatusColor, 0.10)
+            }
+
+            MouseArea {
+                x: 0
+                y: 0
+                width: parent.width
+                height: stage.artH
+                onClicked: root.batteryTapped()
+            }
+
+            Canvas {
+                id: batteryArt
+                x: (parent.width - stage.artW) / 2
+                y: 0
+                width: stage.artW
+                height: stage.artH
+                antialiasing: true
+
+                readonly property real soc: Math.max(0, Math.min(100, root.batterySoc))
+                onSocChanged: requestPaint()
+                Connections {
+                    target: root
+                    function onSocColorChanged() { batteryArt.requestPaint() }
+                }
+
+                function rr(ctx, x, y, w, h, r) {
+                    ctx.beginPath()
+                    ctx.moveTo(x + r, y)
+                    ctx.arcTo(x + w, y, x + w, y + h, r)
+                    ctx.arcTo(x + w, y + h, x, y + h, r)
+                    ctx.arcTo(x, y + h, x, y, r)
+                    ctx.arcTo(x, y, x + w, y, r)
+                    ctx.closePath()
+                }
+
+                onPaint: {
+                    const ctx = getContext("2d")
+                    ctx.reset()
+                    const d = stage.artDepth
+                    const term = 9
+                    const bw = width - term - d - 1
+                    const bh = height - d - 1
+                    const outline = "#B8C8D3"
+
+                    ctx.lineWidth = 2
+                    ctx.strokeStyle = outline
+                    ctx.fillStyle = "#0E2333"
+                    rr(ctx, 1, d, bw, bh, 9)
+                    ctx.fill()
+                    ctx.stroke()
+
+                    ctx.fillStyle = "#0E2333"
+                    rr(ctx, bw + 1, d + bh * 0.3, term - 1, bh * 0.4, 3)
+                    ctx.fill()
+                    ctx.stroke()
+
+                    const n = 8
+                    const inset = 8
+                    const gap = 4
+                    const segW = (bw - 2 * inset - (n - 1) * gap) / n
+                    const segH = bh - 2 * inset
+                    const filled = Math.round(soc / 100 * n)
+                    for (let i = 0; i < n; i++) {
+                        ctx.fillStyle = i < filled ? root.socColor : Theme.alpha(root.idleArt, 0.16)
+                        rr(ctx, 1 + inset + i * (segW + gap), d + inset, segW, segH, 2.5)
+                        ctx.fill()
+                    }
+                }
+            }
+
+            Column {
+                id: batText
+                y: stage.artH + 8
+                x: (parent.width - width) / 2
+                width: 250
+                spacing: 4
+
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 8
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Math.round(root.batterySoc) + "%"
+                        color: root.ivory
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 26
+                        font.bold: true
+                    }
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 20
+                        radius: 10
+                        width: statusTxt.implicitWidth + 16
+                        color: Theme.alpha(root.packStatusColor, 0.16)
+                        border.width: 1
+                        border.color: Theme.alpha(root.packStatusColor, 0.6)
+
+                        Text {
+                            id: statusTxt
+                            anchors.centerIn: parent
+                            text: root.packStatus
+                            color: root.packStatusColor
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            font.bold: true
+                            font.letterSpacing: 0.6
+                        }
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    text: root.unknownCharge ? qsTr("Chưa xác định nguồn nạp")
+                                             : qsTr("Công suất %1 kW").arg(Math.abs(root.batteryPowerKw).toFixed(1))
+                    color: root.subtle
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 12
+                }
+
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 4
+
+                    MosChip { text: qsTr("MOS NẠP"); on: root.mosChargeOn }
+                    MosChip { text: qsTr("MOS XẢ"); on: root.mosDischargeOn }
+                    MosChip { text: qsTr("CÂN BẰNG"); on: root.mosBalanceOn }
+                }
+
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    height: 24
+                    radius: 12
+                    width: cellBtnTxt.implicitWidth + 24
+                    color: cellBtnArea.pressed ? Theme.alpha(Theme.cyan, 0.30) : "#07141F"
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.cyan, 0.65)
+
+                    Text {
+                        id: cellBtnTxt
+                        anchors.centerIn: parent
+                        text: root.cellCount > 0
+                              ? qsTr("Xem %1 cell · ΔV %2 mV ▸").arg(root.cellCount).arg(root.cellDeltaMv)
+                              : qsTr("Xem chi tiết cell ▸")
+                        color: Theme.cyan
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: cellBtnArea
+                        anchors.fill: parent
+                        onClicked: root.batteryTapped()
+                    }
+                }
+            }
+        }
+
+        // ── Cụm Động lực ──────────────────────────────────────────────────
+        Item {
+            id: driveCluster
+            z: 2
+            width: stage.driveHalf * 2
+            height: Math.max(driveCtrl.height, driveMotor.height)
+            x: stage.driveCx - width / 2
+            y: stage.axisY - stage.iconCy
+            onYChanged: wires.requestPaint()
+
+            Device {
+                id: driveCtrl
+                width: parent.width * 0.5
+                iconSize: 46
+                iconName: "controller"
+                label: qsTr("Bộ điều khiển")
+                valueText: root.driverVoltage.toFixed(1) + " V"
+                subText: root.contactorOn
+                         ? (Math.abs(root.driverCurrent).toFixed(1) + " A · ĐÓNG")
+                         : qsTr("Contactor NGẮT")
+                subColor: root.contactorOn ? Theme.green : root.subtle
+                active: root.driveActive || root.regenActive || root.contactorOn
+                accent: root.driveColor
+            }
+            Device {
+                id: driveMotor
+                x: driveCtrl.width
+                width: parent.width - driveCtrl.width
+                iconSize: 64
+                iconName: "motor"
+                label: qsTr("Động cơ")
+                valueText: (root.motorPowerValid ? root.motorPowerKw.toFixed(1) : "0.0") + " kW"
+                subText: Math.round(root.motorRpm) + " RPM"
+                active: root.driveActive || root.regenActive
+                accent: root.driveColor
             }
         }
     }

@@ -213,6 +213,8 @@ Item {
                 secondMessage: qsTr("Thoát EBoatHMI và trở về Windows? Màn hình vận hành sẽ không còn hiển thị."),
                 secondConfirmText: qsTr("THOÁT NGAY")
             }, function() {
+                // Mo desktop truoc khi dong app de tranh man hinh den o che do kiosk.
+                AppMode.ensureDesktopShell()
                 const result = Maintenance.exitApplication()
                 root.reportActionResult(result, qsTr("Đang thoát về Windows."), "")
             })

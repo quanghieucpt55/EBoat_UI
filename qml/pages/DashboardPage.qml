@@ -117,9 +117,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0.0; color: "#091724" }
-            GradientStop { position: 0.55; color: "#060E17" }
-            GradientStop { position: 1.0; color: "#050B12" }
+            GradientStop { position: 0.0; color: Theme.sidebarTop }
+            GradientStop { position: 0.55; color: Theme.sidebarMid }
+            GradientStop { position: 1.0; color: Theme.sidebarBottom }
         }
     }
 
@@ -217,7 +217,7 @@ Item {
         height: root.ringSize + 24
         ringSize: root.ringSize
         speedKmh: Telemetry.speedKmh
-        maxSpeed: root.maxSpeed
+        maxSpeedKmh: root.maxSpeed
     }
 
     EnergyCluster {

@@ -4,12 +4,17 @@ project(EBoatHMI VERSION 0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2)
+find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Multimedia Svg SerialPort SerialBus Network)
 
 # Selects the default window presentation. OFF gives the 1024x768 development
 # window; ON boots straight into the frameless fullscreen kiosk panel. Either
 # mode can still be forced per launch with --kiosk / --development.
 option(EBOATHMI_PRODUCTION_MODE "Start in fullscreen kiosk panel mode" OFF)
+option(EBOATHMI_ENABLE_WEBENGINE "Enable Qt WebEngine for entertainment web content" ON)
+
+if (EBOATHMI_ENABLE_WEBENGINE)
+    find_package(Qt6 COMPONENTS WebEngineQuick QUIET)
+endif()
 
 qt_standard_project_setup(REQUIRES 6.10)
 
@@ -28,6 +33,14 @@ set_source_files_properties(qml/Theme.qml PROPERTIES
     QT_QML_SINGLETON_TYPE TRUE
 )
 
+set(OPTIONAL_WEBENGINE_QML "")
+if (Qt6WebEngineQuick_FOUND)
+    list(APPEND OPTIONAL_WEBENGINE_QML
+        qml/pages/EntertainmentBrowser.qml
+        qml/components/BoatStage3D.qml
+    )
+endif()
+
 qt_add_qml_module(appEBoatHMI
     URI EBoatHMI
     QML_FILES
@@ -40,17 +53,23 @@ qt_add_qml_module(appEBoatHMI
         qml/components/ConnectionStatus.qml
         qml/components/DriveSelector.qml
         qml/components/EnergyCluster.qml
+        qml/components/EnergyFlowIcon.qml
         qml/components/EnergyStrip.qml
+        qml/components/EntertainmentIcon.qml
         qml/components/HmiIcon.qml
+        qml/components/LoadingSpinner.qml
         qml/components/HoldToUnlockArea.qml
         qml/components/MapPlaceholder.qml
+        qml/components/MarineMapCanvas.qml
         qml/components/MetricCard.qml
         qml/components/MetricReadout.qml
         qml/components/NavigationButton.qml
         qml/components/NumericKeypad.qml
+        qml/components/OperationalSidebar.qml
         qml/components/Panel.qml
         qml/components/PowertrainVisual.qml
         qml/components/RangeCluster.qml
+        qml/components/SafetyLockoutOverlay.qml
         qml/components/SectionLabel.qml
         qml/components/SpeedCluster.qml
         qml/components/StatusDot.qml
@@ -66,12 +85,32 @@ qt_add_qml_module(appEBoatHMI
         qml/pages/AlarmPage.qml
         qml/pages/DashboardPage.qml
         qml/pages/EnergyPage.qml
+        qml/pages/EntertainmentPage.qml
+        qml/pages/EntertainmentMusic.qml
+        qml/pages/HomePage.qml
         qml/pages/MaintenancePage.qml
         qml/pages/MapPage.qml
         qml/pages/SettingsPage.qml
+        qml/pages/YouTubeFallback.qml
+        ${OPTIONAL_WEBENGINE_QML}
     RESOURCES
         assets/boat/boat_hero.png
+        assets/boat3d/three.min.js
+        assets/boat3d/boat_stage.html
         assets/logo/logo.png
+        assets/icons/youtube.svg
+        assets/icons/google.svg
+        assets/icons/maps.svg
+        assets/icons/music.svg
+        assets/icons/star.svg
+        assets/icons/entertainment.svg
+        assets/icons/energy_plug.svg
+        assets/icons/energy_charger.svg
+        assets/icons/energy_solar.svg
+        assets/icons/energy_mppt.svg
+        assets/icons/energy_battery.svg
+        assets/icons/energy_controller.svg
+        assets/icons/energy_motor.svg
     SOURCES
         appmode.h
         appmode.cpp
@@ -79,6 +118,12 @@ qt_add_qml_module(appEBoatHMI
         maintenancemanager.cpp
         telemetrymodel.h
         telemetrymodel.cpp
+        centralboardlink.h
+        centralboardlink.cpp
+        displaybrightness.h
+        displaybrightness.cpp
+        maptileprovider.h
+        maptileprovider.cpp
 )
 
 target_compile_definitions(appEBoatHMI
@@ -87,6 +132,10 @@ target_compile_definitions(appEBoatHMI
 
 if (EBOATHMI_PRODUCTION_MODE)
     target_compile_definitions(appEBoatHMI PRIVATE EBOATHMI_KIOSK_DEFAULT)
+endif()
+
+if (Qt6WebEngineQuick_FOUND)
+    target_compile_definitions(appEBoatHMI PRIVATE EBOATHMI_HAVE_WEBENGINE)
 endif()
 
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
@@ -104,6 +153,17 @@ target_link_libraries(appEBoatHMI
     PRIVATE Qt6::Quick
             Qt6::QuickControls2
 )
+
+if (TRUE)
+    target_link_libraries(appEBoatHMI PRIVATE Qt6::Multimedia)
+    target_compile_definitions(appEBoatHMI PRIVATE EBOATHMI_HAVE_MULTIMEDIA)
+endif()
+
+target_link_libraries(appEBoatHMI PRIVATE Qt6::Svg Qt6::SerialPort Qt6::SerialBus Qt6::Network)
+
+if (Qt6WebEngineQuick_FOUND)
+    target_link_libraries(appEBoatHMI PRIVATE Qt6::WebEngineQuick)
+endif()
 
 install(TARGETS appEBoatHMI
     BUNDLE DESTINATION .
