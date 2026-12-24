@@ -53,29 +53,32 @@ Item {
         height: root.height
 
         Text {
-            y: 9
+            y: 11
             width: parent.width - 8
             x: 4
             horizontalAlignment: Text.AlignHCenter
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 8
             elide: Text.ElideRight
             text: cell.label
             color: Theme.cardLabel
             font.pixelSize: 10
             font.bold: true
-            font.letterSpacing: 0.8
+            font.letterSpacing: 0.6
             font.family: Theme.fontFamily
         }
 
         Row {
-            y: 24
             anchors.horizontalCenter: parent.horizontalCenter
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: 1
             spacing: 4
 
             Text {
                 id: cellValue
                 text: cell.value
                 color: cell.tone
-                font.pixelSize: 23
+                font.pixelSize: 22
                 font.bold: true
                 font.family: Theme.fontFamily
 
@@ -94,10 +97,12 @@ Item {
         }
 
         Text {
-            y: 61
+            y: 60
             x: 4
             width: parent.width - 8
             horizontalAlignment: Text.AlignHCenter
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 8
             elide: Text.ElideRight
             visible: cell.subNote.length > 0
             text: cell.subNote
