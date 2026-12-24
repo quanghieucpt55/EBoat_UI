@@ -3,6 +3,12 @@
 #include <QCoreApplication>
 #include <QJSEngine>
 
+#ifdef Q_OS_LINUX
+#include <QDir>
+#include <QFile>
+#include <QProcess>
+#endif
+
 AppMode::AppMode(QObject *parent)
     : QObject(parent)
 {
@@ -110,6 +116,22 @@ void AppMode::openVirtualKeyboard()
 
     // 3. Fallback to Windows On-Screen Keyboard (osk.exe)
     ShellExecuteW(nullptr, L"open", L"osk.exe", nullptr, nullptr, SW_SHOWDEFAULT);
+#elif defined(Q_OS_LINUX)
+    // Dùng bàn phím ảo Onboard trên X11 Linux (nếu chưa chạy thì khởi chạy nền)
+    if (!QProcess::startDetached(QStringLiteral("dbus-send"), {
+            QStringLiteral("--type=method_call"),
+            QStringLiteral("--dest=org.onboard.Onboard"),
+            QStringLiteral("/org/onboard/Onboard/Keyboard"),
+            QStringLiteral("org.onboard.Onboard.Keyboard.Show") })) {
+        QProcess::startDetached(QStringLiteral("onboard"), {});
+    } else {
+        // Đảm bảo tiến trình onboard đã được khởi chạy sẵn
+        QProcess::startDetached(QStringLiteral("sh"), {
+            QStringLiteral("-c"),
+            QStringLiteral("pgrep -x onboard >/dev/null || (onboard & sleep 0.4; "
+                           "dbus-send --type=method_call --dest=org.onboard.Onboard "
+                           "/org/onboard/Onboard/Keyboard org.onboard.Onboard.Keyboard.Show)") });
+    }
 #endif
 }
 
@@ -124,6 +146,12 @@ void AppMode::hideVirtualKeyboard()
     if (wOSK && ::IsWindowVisible(wOSK)) {
         ::PostMessageW(wOSK, WM_SYSCOMMAND, SC_CLOSE, 0);
     }
+#elif defined(Q_OS_LINUX)
+    QProcess::startDetached(QStringLiteral("dbus-send"), {
+        QStringLiteral("--type=method_call"),
+        QStringLiteral("--dest=org.onboard.Onboard"),
+        QStringLiteral("/org/onboard/Onboard/Keyboard"),
+        QStringLiteral("org.onboard.Onboard.Keyboard.Hide") });
 #endif
 }
 
@@ -144,6 +172,11 @@ void AppMode::ensureDesktopShell()
 
     // Fallback (có thể chỉ ra cửa sổ thư mục nếu không elevated).
     ShellExecuteW(nullptr, L"open", L"explorer.exe", nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(Q_OS_LINUX)
+    // Đánh dấu cho script kiosk_session.sh dừng vòng tự khởi động lại app và thoát ra desktop
+    QFile marker(QDir::homePath() + QStringLiteral("/.eboat_exit_to_desktop"));
+    if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        marker.close();
 #endif
 }
 
@@ -153,5 +186,7 @@ void AppMode::restoreKioskShell()
     ShellExecuteW(nullptr, L"open", L"schtasks.exe",
                   L"/Run /TN EBoatRestoreShell",
                   nullptr, SW_HIDE);
+#elif defined(Q_OS_LINUX)
+    QFile::remove(QDir::homePath() + QStringLiteral("/.eboat_exit_to_desktop"));
 #endif
 }

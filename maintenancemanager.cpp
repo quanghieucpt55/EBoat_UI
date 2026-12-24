@@ -462,11 +462,14 @@ int MaintenanceManager::exitApplication()
         qWarning("Maintenance: exit refused, no technician session");
         return Denied;
     }
-    qInfo("Maintenance: exit to Windows confirmed");
-    // Kiosk thay Explorer làm Winlogon shell — phải mở desktop trước khi thoát,
-    // nếu không màn hình đen (đặc biệt khi app được relaunch ngoài eboat_shell.bat).
+    qInfo("Maintenance: exit to desktop confirmed");
     AppMode::instance()->ensureDesktopShell();
+#ifdef Q_OS_WIN
+    // Kiosk thay Explorer làm Winlogon shell — chờ Explorer dựng xong rồi thoát.
     QTimer::singleShot(4000, QCoreApplication::instance(), &QCoreApplication::quit);
+#else
+    QTimer::singleShot(300, QCoreApplication::instance(), &QCoreApplication::quit);
+#endif
     return Performed;
 }
 
@@ -498,6 +501,16 @@ int MaintenanceManager::performPowerAction(const QString &shutdownFlag, const QS
     const bool started = QProcess::startDetached(
         QStringLiteral("shutdown"),
         { shutdownFlag, QStringLiteral("/t"), QStringLiteral("0") });
+#elif defined(Q_OS_LINUX)
+    const QString action = (shutdownFlag == QLatin1String("/r"))
+                               ? QStringLiteral("reboot")
+                               : QStringLiteral("poweroff");
+    bool started = QProcess::startDetached(QStringLiteral("systemctl"), { action });
+    if (!started) {
+        started = QProcess::startDetached(
+            QStringLiteral("sudo"),
+            { QStringLiteral("-n"), QStringLiteral("/bin/systemctl"), action });
+    }
 #else
     Q_UNUSED(shutdownFlag)
     const bool started = false;

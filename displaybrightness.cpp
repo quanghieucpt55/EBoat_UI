@@ -1,6 +1,8 @@
 #include "displaybrightness.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QJSEngine>
 #include <QWindow>
@@ -70,7 +72,7 @@ void DisplayBrightness::apply(int value)
     if (hw) {
         setStatus(QStringLiteral("Điều khiển độ sáng phần cứng."));
     } else {
-        setStatus(QStringLiteral("Màn hình không hỗ trợ WMI/DDC — dùng làm mờ phần mềm."));
+        setStatus(QStringLiteral("Màn hình không hỗ trợ chỉnh sáng phần cứng — dùng làm mờ phần mềm."));
     }
 }
 
@@ -261,7 +263,50 @@ bool setDdcBrightness(int percent)
 }
 
 } // namespace
-#endif // Q_OS_WIN
+#elif defined(Q_OS_LINUX)
+namespace {
+
+bool setLinuxBacklightBrightness(int percent)
+{
+    QDir root(QStringLiteral("/sys/class/backlight"));
+    if (!root.exists())
+        return false;
+
+    QStringList entries = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    if (entries.isEmpty())
+        return false;
+
+    // Ưu tiên intel_backlight trên phần cứng Intel HD 620
+    const int intelIdx = entries.indexOf(QStringLiteral("intel_backlight"));
+    if (intelIdx > 0)
+        entries.move(intelIdx, 0);
+
+    for (const QString &name : entries) {
+        const QString base = root.filePath(name);
+        QFile maxFile(base + QStringLiteral("/max_brightness"));
+        if (!maxFile.open(QIODevice::ReadOnly))
+            continue;
+        bool okMax = false;
+        const int maxVal = QString::fromLatin1(maxFile.readAll()).trimmed().toInt(&okMax);
+        maxFile.close();
+        if (!okMax || maxVal <= 0)
+            continue;
+
+        const int target = qBound(1, qRound(maxVal * (qBound(5, percent, 100) / 100.0)), maxVal);
+        QFile curFile(base + QStringLiteral("/brightness"));
+        if (curFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            const QByteArray payload = QByteArray::number(target);
+            const bool wrote = curFile.write(payload) == payload.size();
+            curFile.close();
+            if (wrote)
+                return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+#endif // Q_OS_WIN / Q_OS_LINUX
 
 bool DisplayBrightness::tryApplyHardware(int value)
 {
@@ -269,6 +314,9 @@ bool DisplayBrightness::tryApplyHardware(int value)
     if (setWmiBrightness(value))
         return true;
     if (setDdcBrightness(value))
+        return true;
+#elif defined(Q_OS_LINUX)
+    if (setLinuxBacklightBrightness(value))
         return true;
 #else
     Q_UNUSED(value);

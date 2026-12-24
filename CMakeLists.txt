@@ -16,7 +16,13 @@ if (EBOATHMI_ENABLE_WEBENGINE)
     find_package(Qt6 COMPONENTS WebEngineQuick QUIET)
 endif()
 
-qt_standard_project_setup(REQUIRES 6.10)
+if (Qt6_VERSION VERSION_GREATER_EQUAL "6.8.0")
+    qt_standard_project_setup(REQUIRES 6.8)
+elseif (Qt6_VERSION VERSION_GREATER_EQUAL "6.5.0")
+    qt_standard_project_setup(REQUIRES 6.5)
+else()
+    qt_standard_project_setup()
+endif()
 
 # Content of downloaded design from Figma to Qt or similar
 if (EXISTS "${CMAKE_CURRENT_LIST_DIR}/importedcontent/CMakeLists.txt")

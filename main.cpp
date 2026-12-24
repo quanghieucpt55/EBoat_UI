@@ -13,17 +13,30 @@
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_WIN
     // D3D11 — mượt hơn cho Qt Quick + WebEngine trên Windows
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+#else
+    // OpenGL (Mesa Intel HD 620) — bắt buộc cho Qt Quick + WebEngine WebGL trên Linux
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+#endif
 
 #ifdef EBOATHMI_HAVE_WEBENGINE
     // Bật GPU raster cho Chromium nhúng (tránh chậm hơn Chrome desktop nhiều lần)
     if (qEnvironmentVariableIsEmpty("QTWEBENGINE_CHROMIUM_FLAGS")) {
+#ifdef Q_OS_WIN
         qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
                 "--enable-gpu-rasterization "
                 "--enable-zero-copy "
                 "--ignore-gpu-blocklist "
                 "--enable-features=CanvasOopRasterization");
+#else
+        qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
+                "--enable-gpu-rasterization "
+                "--ignore-gpu-blocklist "
+                "--enable-features=CanvasOopRasterization "
+                "--autoplay-policy=no-user-gesture-required");
+#endif
     }
     QtWebEngineQuick::initialize();
 #endif
@@ -50,7 +63,11 @@ int main(int argc, char *argv[])
         []() { QCoreApplication::exit(-1); },
         Qt::QueuedConnection);
     engine.addImageProvider(QStringLiteral("maptile"), new MapTileProvider());
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     engine.loadFromModule("EBoatHMI", "Main");
+#else
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/EBoatHMI/Main.qml")));
+#endif
 
     return QGuiApplication::exec();
 }

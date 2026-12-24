@@ -4,6 +4,7 @@
 #include "centralboardlink.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -594,6 +595,76 @@ int signalBarsFromQuality(int qualityPercent)
     return 4;
 }
 
+#ifdef Q_OS_LINUX
+bool queryLinuxNetworkState(int &barsOut)
+{
+    // Kiểm tra bảng định tuyến mặc định (/proc/net/route) + trạng thái interface vật lý
+    QFile routeFile(QStringLiteral("/proc/net/route"));
+    bool hasDefaultRoute = false;
+    QString defaultIface;
+    if (routeFile.open(QIODevice::ReadOnly)) {
+        const QList<QByteArray> lines = routeFile.readAll().split('\n');
+        for (int i = 1; i < lines.size(); ++i) {
+            const QList<QByteArray> cols = lines[i].trimmed().split('\t');
+            if (cols.size() < 4)
+                continue;
+            const QString iface = QString::fromLatin1(cols[0]).trimmed();
+            if (iface.isEmpty() || iface == QLatin1String("lo"))
+                continue;
+            if (cols[1].trimmed() == "00000000") {
+                QFile stFile(QStringLiteral("/sys/class/net/%1/operstate").arg(iface));
+                QString st;
+                if (stFile.open(QIODevice::ReadOnly))
+                    st = QString::fromLatin1(stFile.readAll()).trimmed().toLower();
+                // Ethernet/Wi-Fi báo "up"; modem 4G/PPP/WWAN có thể báo "unknown" khi đang chạy
+                if (st == QLatin1String("up") || st == QLatin1String("unknown")) {
+                    hasDefaultRoute = true;
+                    defaultIface = iface;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!hasDefaultRoute) {
+        barsOut = 0;
+        return false;
+    }
+
+    // Đọc cường độ sóng Wi-Fi trực tiếp từ /proc/net/wireless (không spawn tiến trình)
+    QFile wifiFile(QStringLiteral("/proc/net/wireless"));
+    if (wifiFile.open(QIODevice::ReadOnly)) {
+        const QList<QByteArray> lines = wifiFile.readAll().split('\n');
+        for (int i = 2; i < lines.size(); ++i) {
+            const QString line = QString::fromLatin1(lines[i]).trimmed();
+            const int colon = line.indexOf(QLatin1Char(':'));
+            if (colon <= 0)
+                continue;
+            const QString iface = line.left(colon).trimmed();
+            if (!defaultIface.isEmpty() && iface != defaultIface)
+                continue;
+            const QStringList parts = line.mid(colon + 1).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            if (parts.size() >= 2) {
+                QString linkStr = parts[1];
+                if (linkStr.endsWith(QLatin1Char('.')))
+                    linkStr.chop(1);
+                bool ok = false;
+                const double linkVal = linkStr.toDouble(&ok);
+                if (ok && linkVal > 0.0) {
+                    const int pct = qBound(1, qRound(linkVal * 100.0 / 70.0), 100);
+                    barsOut = signalBarsFromQuality(pct);
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Mạng dây LAN hoặc modem 4G USB Quectel
+    barsOut = 4;
+    return true;
+}
+#endif
+
 } // namespace
 
 void TelemetryModel::setupPanelNetwork()
@@ -614,6 +685,20 @@ void TelemetryModel::setupPanelNetwork()
 void TelemetryModel::refreshPanelNetwork()
 {
     bool online = false;
+    int bars = 0;
+#ifdef Q_OS_LINUX
+    online = queryLinuxNetworkState(bars);
+    if (!online) {
+        if (QNetworkInformation *info = QNetworkInformation::instance()) {
+            const auto r = info->reachability();
+            if (r == QNetworkInformation::Reachability::Online
+                || r == QNetworkInformation::Reachability::Site) {
+                online = true;
+                bars = 4;
+            }
+        }
+    }
+#else
     if (QNetworkInformation *info = QNetworkInformation::instance()) {
         switch (info->reachability()) {
         case QNetworkInformation::Reachability::Online:
@@ -626,7 +711,6 @@ void TelemetryModel::refreshPanelNetwork()
         }
     }
 
-    int bars = 0;
     if (online) {
 #ifdef Q_OS_WIN
         const int wifiQuality = queryWlanSignalQualityPercent();
@@ -638,6 +722,7 @@ void TelemetryModel::refreshPanelNetwork()
         bars = 4;
 #endif
     }
+#endif
 
     assignValue(this, m_panelNetworkConnected, online, &TelemetryModel::panelNetworkConnectedChanged);
     assignValue(this, m_panelNetworkSignalLevel, bars, &TelemetryModel::panelNetworkSignalLevelChanged);
@@ -661,11 +746,20 @@ bool TelemetryModel::startBoardLink()
 
     CentralBoardConfig config;
     config.port = port;
-    config.scanPorts = ini.value(QStringLiteral("scanPorts"),
-                                 QStringList{ QStringLiteral("COM1"), QStringLiteral("COM2"),
-                                              QStringLiteral("COM3"), QStringLiteral("COM4"),
-                                              QStringLiteral("COM5"), QStringLiteral("COM6") })
-                           .toStringList();
+#ifdef Q_OS_WIN
+    const QStringList defaultScanPorts = {
+        QStringLiteral("COM1"), QStringLiteral("COM2"), QStringLiteral("COM3"),
+        QStringLiteral("COM4"), QStringLiteral("COM5"), QStringLiteral("COM6")
+    };
+#else
+    const QStringList defaultScanPorts = {
+        QStringLiteral("/dev/ttyS0"), QStringLiteral("/dev/ttyS1"),
+        QStringLiteral("/dev/ttyS2"), QStringLiteral("/dev/ttyS3"),
+        QStringLiteral("/dev/ttyS4"), QStringLiteral("/dev/ttyS5"),
+        QStringLiteral("/dev/ttyUSB0"), QStringLiteral("/dev/ttyUSB1")
+    };
+#endif
+    config.scanPorts = ini.value(QStringLiteral("scanPorts"), defaultScanPorts).toStringList();
     for (QString &candidate : config.scanPorts)
         candidate = candidate.trimmed();
     config.lastGoodPort = ini.value(QStringLiteral("lastPort")).toString().trimmed();
