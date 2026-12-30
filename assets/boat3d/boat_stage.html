@@ -1441,68 +1441,317 @@
     calmRings.push({ mesh, mat: m, offset: i / 3 });
   }
 
-  // ---- Forward (D) Wave System: Kelvin V-Bow Wave + Animated V-Ripples + Stern Propeller Wake ----
-  const bowWaveMat = new THREE.MeshBasicMaterial({
-    map: createBowWaveTexture(), transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending
+  // ---- Hydrodynamic Water Surface Ripples & Natural Kelvin Wake Shader ----
+  // Replaces artificial 3D neon tubes with soft, multi-layered liquid ripples,
+  // feathered Kelvin bow/chine wavelets, and churning stern propeller foam.
+  const hydroWakeGeo = new THREE.PlaneGeometry(18.0, 24.0, 88, 116);
+  hydroWakeGeo.rotateX(-Math.PI / 2);
+  hydroWakeGeo.translate(0, 0, -2.4); // World Z spans [-14.4 .. +9.6], hull waterline is [-3.45 .. +2.80]
+
+  const hydroWakeUniforms = {
+    uTime:     { value: 0.0 },
+    uFwdPhase: { value: 0.0 },
+    uScrollZ:  { value: 0.0 },
+    uRevPhase: { value: 0.0 },
+    uFwdSpeed: { value: 0.0 }, // 0..1 smooth forward speed/throttle
+    uFwdGear:  { value: 0.0 }, // 0..1 in D driving mode
+    uRevSpeed: { value: 0.0 }, // 0..1 smooth reverse speed/throttle
+    uRevGear:  { value: 0.0 }, // 0..1 in R driving mode
+    uOpacity:  { value: 1.0 }
+  };
+
+  const hydroWakeMat = new THREE.ShaderMaterial({
+    uniforms: hydroWakeUniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
+    vertexShader: `
+      uniform float uTime;
+      uniform float uFwdPhase;
+      uniform float uRevPhase;
+      uniform float uFwdSpeed;
+      uniform float uRevSpeed;
+      varying vec2 vWorldXZ;
+      varying float vWaveH;
+
+      float hullHalfW(float z) {
+        if (z < -3.48 || z > 2.82) return 0.0;
+        float s = clamp((z + 3.48) / 6.30, 0.0, 1.0);
+        if (s < 0.56) {
+          return 0.94 + 0.13 * sin((s / 0.56) * 1.95);
+        }
+        float u = clamp((s - 0.56) / 0.44, 0.0, 1.0);
+        return 1.07 * pow(max(0.0, 1.0 - pow(u, 1.45)), 0.78);
+      }
+
+      void main() {
+        vec3 p = position;
+        vWorldXZ = p.xz;
+
+        float ax = abs(p.x);
+        float hw = hullHalfW(p.z);
+        float dHull = ax - hw;
+        float aft = max(0.0, 2.80 - p.z);
+        float h = 0.0;
+
+        // Gentle ambient lake undulation outside hull
+        float outside = (p.z > -3.45 && p.z < 2.80) ? smoothstep(-0.05, 0.20, dHull) : 1.0;
+        h += sin(p.x * 1.9 + p.z * 1.6 + uTime * 1.35) * cos(p.x * 1.3 - p.z * 2.1 + uTime * 1.05) * 0.008 * outside;
+
+        // 3D physical elevation for Kelvin diverging & stern transverse ripples in D
+        if (uFwdSpeed > 0.01 && p.z < 2.95) {
+          float kEnv = exp(-max(0.0, dHull) / (0.65 + aft * 0.36 + uFwdSpeed * 0.8)) * smoothstep(2.95, 2.10, p.z) * smoothstep(-13.5, -5.0, p.z);
+          float divW = sin(max(0.0, dHull) * 7.4 - aft * 1.85 - uFwdPhase * 3.2);
+          h += divW * 0.026 * uFwdSpeed * kEnv * outside;
+        }
+
+        // Subtle aft push swell in Reverse R
+        if (uRevSpeed > 0.01 && p.z < -3.10) {
+          float rSt = length(vec2(p.x * 0.82, -3.40 - p.z));
+          float rEnv = exp(-rSt * 0.42);
+          h += sin(rSt * 5.6 - uRevPhase * 3.4) * 0.022 * uRevSpeed * rEnv;
+        }
+
+        p.y += h;
+        vWaveH = h;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uFwdPhase;
+      uniform float uScrollZ;
+      uniform float uRevPhase;
+      uniform float uFwdSpeed;
+      uniform float uFwdGear;
+      uniform float uRevSpeed;
+      uniform float uRevGear;
+      uniform float uOpacity;
+      varying vec2 vWorldXZ;
+      varying float vWaveH;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        v += 0.54 * vnoise(p);
+        v += 0.30 * vnoise(p * 2.13 + vec2(4.7, 1.9));
+        v += 0.16 * vnoise(p * 4.37 - vec2(2.3, 6.1));
+        return v;
+      }
+
+      float hullHalfW(float z) {
+        if (z < -3.48 || z > 2.82) return 0.0;
+        float s = clamp((z + 3.48) / 6.30, 0.0, 1.0);
+        if (s < 0.56) {
+          return 0.94 + 0.13 * sin((s / 0.56) * 1.95);
+        }
+        float u = clamp((s - 0.56) / 0.44, 0.0, 1.0);
+        return 1.07 * pow(max(0.0, 1.0 - pow(u, 1.45)), 0.78);
+      }
+
+      void main() {
+        float x = vWorldXZ.x;
+        float z = vWorldXZ.y;
+        float ax = abs(x);
+
+        // Smooth radial outer boundary fade so water blends invisibly into #081824 scene
+        float edgeFade = (1.0 - smoothstep(5.6, 8.7, ax))
+                       * smoothstep(-14.1, -9.2, z)
+                       * (1.0 - smoothstep(5.8, 8.8, z));
+        if (edgeFade <= 0.002) discard;
+
+        // Exact hull interior mask (zero waves inside boat hull!)
+        float hw = hullHalfW(z);
+        float dHull = ax - hw;
+        float inHullSpan = step(-3.46, z) * step(z, 2.81);
+        float hullMask = mix(1.0, smoothstep(-0.02, 0.09, dHull), inHullSpan);
+        if (hullMask <= 0.002) discard;
+
+        // Lake coordinates scrolling smoothly aft with boat velocity
+        vec2 lakeP = vec2(x, z + uScrollZ);
+        float n1 = fbm(lakeP * 0.95 + vec2(0.0, uTime * 0.18));
+        float n2 = fbm(lakeP * 2.35 - vec2(uTime * 0.12, uTime * 0.25));
+        float turb = (n1 - 0.5) * 1.55 + (n2 - 0.5) * 0.65;
+
+        // Natural water palette (deep lake -> translucent turquoise -> aerated white micro-foam)
+        vec3 colDeep  = vec3(0.045, 0.165, 0.245);
+        vec3 colAqua  = vec3(0.135, 0.515, 0.645);
+        vec3 colCrest = vec3(0.320, 0.785, 0.895);
+        vec3 colFoam  = vec3(0.865, 0.972, 1.000);
+
+        vec3 finalCol = colDeep;
+        float finalAlpha = 0.0;
+
+        // 0) Subtle living lake-water ripples & gentle hull-waterline breathing
+        float ambRip = sin(lakeP.x * 2.8 + lakeP.y * 2.4 + n1 * 3.4) * 0.5 + 0.5;
+        float ambRip2 = cos(lakeP.x * 2.1 - lakeP.y * 3.1 + n2 * 3.0) * 0.5 + 0.5;
+        float ambGlint = pow(ambRip * ambRip2, 2.4);
+        float nearHull = (z > -3.7 && z < 3.05) ? exp(-max(0.0, (z > 2.80 ? length(vec2(ax, z - 2.80)) : max(0.0, dHull))) * 1.85) : 0.0;
+        float contourRip = 0.5 + 0.5 * sin(max(0.0, dHull) * 11.0 - uTime * 2.1 + turb * 1.3);
+        float ambAlpha = ambGlint * 0.085 * exp(-length(vec2(x * 0.22, (z + 0.5) * 0.16)))
+                       + nearHull * contourRip * (0.05 + 0.05 * uFwdGear);
+        finalCol = mix(colDeep, colAqua, clamp(ambGlint * 0.8 + contourRip * 0.35, 0.0, 1.0));
+        finalAlpha += ambAlpha;
+
+        // ================= 1) FORWARD (D) NATURAL KELVIN RIPPLES & STERN WAKE =================
+        if (uFwdSpeed > 0.005) {
+          float spd = uFwdSpeed;
+          float aft = 2.80 - z; // distance aft from submerged bow entry
+
+          if (aft > -0.25) {
+            float aftPos = max(0.0, aft);
+
+            // A) Curved Kelvin Echelon Wave Envelope (peels outward ~19.5 deg from bow & chines)
+            float kelvinSlope = 0.29 + 0.13 * spd;
+            float wakeOuter = kelvinSlope * aftPos + 0.24 * sqrt(aftPos + 0.04);
+            float lat = max(0.0, dHull);
+
+            // Soft band peaking along the feathered Kelvin arms & tapering gently inward/outward
+            float armDist = lat - wakeOuter * 0.72;
+            float kelvinBand = exp(-(armDist * armDist) / (0.14 + aftPos * 0.11 + spd * 0.22))
+                             * smoothstep(-0.18, 0.35, aft)
+                             * exp(-aftPos / (4.6 + spd * 5.8));
+
+            // Multi-harmonic organic feathered wavelets (warped by FBM turbulence so never rigid!)
+            float wPhase1 = lat * 9.2 - aftPos * 2.15 - uFwdPhase * 3.5 + turb * 1.45;
+            float wPhase2 = lat * 16.5 - aftPos * 3.90 - uFwdPhase * 5.1 + (n2 - 0.5) * 2.2;
+            float crest1 = pow(0.5 + 0.5 * cos(wPhase1), 2.1);
+            float crest2 = pow(0.5 + 0.5 * cos(wPhase2), 3.0);
+            float echelonRip = (crest1 * 0.74 + crest2 * 0.36) * kelvinBand;
+
+            // B) Soft Wet Hull-Chine Collar & Bow Parting Spray (hugs 8..28cm outside hull skin)
+            float bowFocus = smoothstep(-3.45, 0.6, z) * smoothstep(2.96, 2.55, z);
+            float bowTip = exp(-length(vec2(ax * 1.35, z - 2.74)) * 3.2);
+            float collar = (exp(-lat * (6.2 - spd * 1.8)) * bowFocus + bowTip * 0.85)
+                         * (0.58 + 0.42 * n2);
+
+            // C) Stern Transom Quarter-Waves, Transverse Swells & Churning Propeller Slipstream
+            float sternTrans = 0.0;
+            float propFoam = 0.0;
+            if (z < -3.30) {
+              float aftSt = -3.35 - z;
+              float reach = 3.6 + spd * 6.8;
+              float longFade = smoothstep(-0.08, 0.35, aftSt) * exp(-aftSt / reach);
+
+              // Curved transverse stern wavelets inside the Kelvin wedge
+              float wedgeHalf = 0.92 + aftSt * (0.28 + 0.10 * spd);
+              float inWedge = 1.0 - smoothstep(wedgeHalf * 0.62, wedgeHalf * 1.12, ax);
+              float archD = aftSt + 0.15 * x * x;
+              float trWave = pow(0.5 + 0.5 * cos(archD * 4.3 - uFwdPhase * 3.9 + turb * 1.35), 2.0);
+
+              // Twin curling transom-corner shoulders converging ~1.3m behind stern
+              float cornerTrack = abs(ax - max(0.18, 0.86 - aftSt * 0.34 + 0.22 * max(0.0, aftSt - 1.3)));
+              float cornerCrest = exp(-(cornerTrack * cornerTrack) / (0.06 + aftSt * 0.055))
+                                * (0.62 + 0.38 * cos(aftSt * 5.2 - uFwdPhase * 4.2 + turb));
+
+              sternTrans = (trWave * inWedge * 0.58 + cornerCrest * 0.65) * longFade;
+
+              // Aerated frothy propeller wash centerline (scrolling cellular foam bubbles)
+              float propHalfW = 0.26 + aftSt * (0.12 + 0.05 * spd);
+              float propJet = exp(-(x * x) / (propHalfW * propHalfW));
+              float cellFoam = fbm(vec2(x * 3.6, (z + uScrollZ * 1.35) * 2.4))
+                             * fbm(vec2(x * 7.2 + 3.1, (z + uScrollZ * 1.55) * 4.6));
+              float bubbleTex = smoothstep(0.13, 0.44, cellFoam);
+              propFoam = propJet * (0.34 + 0.82 * bubbleTex)
+                       * smoothstep(-0.04, 0.28, aftSt)
+                       * exp(-aftSt / (2.6 + spd * 5.2));
+            }
+
+            float waterBody = clamp(echelonRip * 0.95 + sternTrans * 0.90 + collar * 0.55, 0.0, 1.0);
+            float whiteFoam = clamp(
+              pow(echelonRip, 2.2) * 0.42 * spd +
+              collar * (0.32 + 0.45 * spd) * smoothstep(0.38, 0.72, n2) +
+              propFoam * (0.45 + 0.55 * spd) +
+              pow(sternTrans, 2.1) * 0.30 * spd,
+              0.0, 1.0
+            );
+
+            vec3 fwdCol = mix(colAqua, colCrest, clamp(echelonRip + sternTrans * 0.7, 0.0, 1.0));
+            fwdCol = mix(fwdCol, colFoam, whiteFoam);
+
+            float fwdAlpha = clamp(
+              (waterBody * (0.28 + 0.44 * spd) + whiteFoam * (0.34 + 0.48 * spd)),
+              0.0, 0.86
+            ) * smoothstep(0.0, 0.14, spd);
+
+            finalCol = mix(finalCol, fwdCol, clamp(fwdAlpha / max(0.001, finalAlpha + fwdAlpha), 0.0, 1.0));
+            finalAlpha = max(finalAlpha, fwdAlpha);
+          }
+        }
+
+        // ================= 2) REVERSE (R) ORGANIC STERN RIPPLES & SIDE PROP-WASH =================
+        if (uRevSpeed > 0.005 || uRevGear > 0.02) {
+          float rSpd = max(uRevSpeed, uRevGear * 0.14);
+          vec3 revAqua = vec3(0.88, 0.58, 0.22);
+          vec3 revFoam = vec3(1.00, 0.90, 0.72);
+
+          // A) Curved concentric water swells pushed aft behind the backing stern transom
+          float aftSwell = 0.0;
+          if (z < -3.15) {
+            float rSt = length(vec2(x * 0.78, -3.35 - z));
+            float rWave = pow(0.5 + 0.5 * cos(rSt * 5.8 - uRevPhase * 3.8 + turb * 1.3), 2.2);
+            aftSwell = rWave * exp(-rSt / (2.2 + rSpd * 3.2)) * smoothstep(-3.15, -3.48, z);
+          }
+
+          // B) Swirling prop-wash eddies billowing forward along both hull flanks
+          float sideWash = 0.0;
+          if (z > -3.70 && z < 1.90) {
+            float lat = max(0.0, dHull);
+            float flankEnv = exp(-lat / (0.32 + rSpd * 0.52))
+                           * smoothstep(-3.75, -2.95, z)
+                           * (1.0 - smoothstep(-0.3 + rSpd * 1.4, 1.75, z));
+            float revTurb = fbm(vec2(x * 3.1, (z - uRevPhase * 0.85) * 2.3));
+            float revRip  = 0.5 + 0.5 * cos(lat * 10.5 - (z + 3.4) * 2.4 - uRevPhase * 3.6 + revTurb * 3.0);
+            sideWash = flankEnv * (0.35 + 0.65 * revTurb) * (0.55 + 0.45 * revRip);
+          }
+
+          float revStrength = clamp(aftSwell * 0.88 + sideWash * 0.92, 0.0, 1.0);
+          float revWhite = clamp(pow(sideWash, 1.7) * 0.65 + pow(aftSwell, 2.2) * 0.45, 0.0, 1.0);
+          vec3 revCol = mix(revAqua, revFoam, revWhite);
+          float revAlpha = revStrength * (0.26 + 0.50 * rSpd);
+
+          if (revAlpha > 0.004) {
+            finalCol = mix(finalCol, revCol, clamp(revAlpha / max(0.001, finalAlpha + revAlpha), 0.0, 1.0));
+            finalAlpha = max(finalAlpha, revAlpha);
+          }
+        }
+
+        finalAlpha *= hullMask * edgeFade * uOpacity;
+        if (finalAlpha <= 0.003) discard;
+        gl_FragColor = vec4(finalCol, finalAlpha);
+      }
+    `
   });
-  const bowWaveMesh = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 8.6), bowWaveMat);
-  bowWaveMesh.rotation.x = -Math.PI / 2;
-  bowWaveMesh.rotation.z = Math.PI; // Apex at +Z (bow), V spreading aft toward -Z
-  bowWaveMesh.position.set(0, -0.182, 0.25);
-  scene.add(bowWaveMesh);
 
-  const fwdBowRipples = [];
-  for (let i = 0; i < 3; i++) {
-    const pts = [
-      new THREE.Vector3(-2.6, 0, -2.8),
-      new THREE.Vector3(-1.1, 0, -0.2),
-      new THREE.Vector3(0.0,  0,  1.25),
-      new THREE.Vector3(1.1,  0, -0.2),
-      new THREE.Vector3(2.6,  0, -2.8)
-    ];
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const geo = new THREE.TubeGeometry(curve, 28, 0.036, 6, false);
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x62f2ff, transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(0, -0.178, 3.0);
-    scene.add(mesh);
-    fwdBowRipples.push({ mesh, mat, offset: i / 3 });
-  }
+  const hydroWakeMesh = new THREE.Mesh(hydroWakeGeo, hydroWakeMat);
+  hydroWakeMesh.position.y = -0.183;
+  hydroWakeMesh.renderOrder = 4;
+  scene.add(hydroWakeMesh);
 
-  const wakeMat = new THREE.MeshBasicMaterial({
-    map: createWakeTexture(), transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending
-  });
-  const wakeMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 11.2), wakeMat);
-  wakeMesh.rotation.x = -Math.PI / 2;
-  wakeMesh.position.set(0, -0.185, -9.2);
-  scene.add(wakeMesh);
-
-  // ---- Reverse (R) Wave System: Aft Transom Push Arcs + Twin Side Amber Prop-Wash ----
-  const revWashMat = new THREE.MeshBasicMaterial({
-    map: createReverseWashTexture(), transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending
-  });
-  const revWashMesh = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 7.6), revWashMat);
-  revWashMesh.rotation.x = -Math.PI / 2;
-  revWashMesh.rotation.z = Math.PI; // Stern origin at -Z billowing forward along flanks toward +Z
-  revWashMesh.position.set(0, -0.182, -0.45);
-  scene.add(revWashMesh);
-
-  const revSternArcs = [];
-  for (let i = 0; i < 3; i++) {
-    const arcGeo = new THREE.RingGeometry(1.15, 1.30, 36, 1, Math.PI * 0.14, Math.PI * 0.72);
-    const arcMat = new THREE.MeshBasicMaterial({
-      color: 0xffa63a, transparent: true, opacity: 0.0, side: THREE.DoubleSide,
-      depthWrite: false, blending: THREE.AdditiveBlending
-    });
-    const arcMesh = new THREE.Mesh(arcGeo, arcMat);
-    arcMesh.rotation.x = -Math.PI / 2;
-    arcMesh.rotation.z = 0; // Semicircle bulging toward -Z (behind stern transom)
-    arcMesh.position.set(0, -0.178, -3.15);
-    scene.add(arcMesh);
-    revSternArcs.push({ mesh: arcMesh, mat: arcMat, offset: i / 3 });
-  }
+  let smoothFwdSpeed = 0.0;
+  let smoothFwdGear  = 0.0;
+  let smoothRevSpeed = 0.0;
+  let smoothRevGear  = 0.0;
+  let accumFwdPhase  = 0.0;
+  let accumScrollZ   = 0.0;
+  let accumRevPhase  = 0.0;
 
   // ====================== 3D Automatic Contextual Camera Controller ======================
   // Idle: dramatic 3/4 starboard-bow showroom view displaying cabin, windows, ETOUR logo & black outboard!
@@ -1798,56 +2047,33 @@
       r.mat.opacity = (1.0 - u) * (isDrivingMode ? 0.07 : 0.12);
     }
 
-    // ---- Distinct Forward (D) vs Reverse (R) Water Waves ----
+    // ---- Hydrodynamic Water Surface Ripples & Natural Kelvin Wake Update ----
     const isForwardDrive = isDrivingMode && !isReverse;
     const isReverseDrive = isDrivingMode && isReverse;
 
-    // 1) Forward (D): V-shaped Kelvin bow wave + sliding cyan V-ripples + trailing stern wake
-    const tgtFwdBowOp = isForwardDrive ? (0.34 + spdNorm * 0.56) : 0.0;
-    bowWaveMat.opacity += (tgtFwdBowOp - bowWaveMat.opacity) * damp;
-    if (bowWaveMat.opacity > 0.01) {
-      const spread = 0.92 + spdNorm * 0.28 + Math.sin(t * 4.2) * 0.025;
-      bowWaveMesh.scale.set(spread, 0.94 + spdNorm * 0.22, 1);
-    }
-    for (const rip of fwdBowRipples) {
-      if (isForwardDrive) {
-        const u = (t * (0.55 + spdNorm * 0.95) + rip.offset) % 1.0;
-        rip.mesh.position.z = 3.15 - u * 5.8;
-        const scX = 0.58 + u * (0.95 + spdNorm * 0.35);
-        rip.mesh.scale.set(scX, 1.0, 0.72 + u * 0.55);
-        rip.mat.opacity = Math.sin(u * Math.PI) * (0.32 + spdNorm * 0.48);
-      } else {
-        rip.mat.opacity += (0.0 - rip.mat.opacity) * damp;
-      }
-    }
+    const tgtFwdSpd = isForwardDrive ? spdNorm : 0.0;
+    const tgtRevSpd = isReverseDrive ? spdNorm : 0.0;
+    const waveDamp  = 1.0 - Math.exp(-dt * 3.6);
 
-    const tgtWakeOp = isForwardDrive ? (0.32 + spdNorm * 0.62) : 0.0;
-    wakeMat.opacity += (tgtWakeOp - wakeMat.opacity) * damp;
-    if (wakeMat.opacity > 0.01) {
-      const wakeLen = 0.72 + spdNorm * 0.68 + Math.sin(t * 6.0) * 0.03;
-      wakeMesh.scale.set(0.84 + spdNorm * 0.30, wakeLen, 1);
-      wakeMesh.position.z = -3.9 - wakeLen * 4.5;
-    }
+    smoothFwdSpeed += (tgtFwdSpd - smoothFwdSpeed) * waveDamp;
+    smoothFwdGear  += ((isForwardDrive ? 1.0 : 0.0) - smoothFwdGear) * waveDamp;
+    smoothRevSpeed += (tgtRevSpd - smoothRevSpeed) * waveDamp;
+    smoothRevGear  += ((isReverseDrive ? 1.0 : 0.0) - smoothRevGear) * waveDamp;
 
-    // 2) Reverse (R): Frothy amber-white side prop-wash billowing forward + aft transom push arcs
-    const tgtRevWashOp = isReverseDrive ? (0.38 + spdNorm * 0.54) : 0.0;
-    revWashMat.opacity += (tgtRevWashOp - revWashMat.opacity) * damp;
-    if (revWashMat.opacity > 0.01) {
-      const pulse = 0.94 + Math.sin(t * 5.5) * 0.05;
-      revWashMesh.scale.set(0.90 + spdNorm * 0.26, (0.86 + spdNorm * 0.30) * pulse, 1);
-      revWashMesh.position.z = -0.55 + Math.sin(t * 4.0) * 0.14;
-    }
-    for (const arc of revSternArcs) {
-      if (isReverseDrive) {
-        const u = (t * (0.52 + spdNorm * 0.85) + arc.offset) % 1.0;
-        arc.mesh.position.z = -3.10 - u * (2.6 + spdNorm * 1.4);
-        const sc = 0.78 + u * (1.55 + spdNorm * 0.45);
-        arc.mesh.scale.set(sc, sc * 0.72, 1);
-        arc.mat.opacity = Math.sin(u * Math.PI) * (0.36 + spdNorm * 0.46);
-      } else {
-        arc.mat.opacity += (0.0 - arc.mat.opacity) * damp;
-      }
-    }
+    // Continuous phase integration prevents any visual jump when throttle changes!
+    accumFwdPhase += dt * (0.45 + smoothFwdSpeed * 2.15);
+    accumScrollZ  += dt * (0.25 + smoothFwdSpeed * 3.80);
+    accumRevPhase += dt * (0.45 + Math.max(smoothRevSpeed, smoothRevGear * 0.15) * 1.95);
+
+    hydroWakeUniforms.uTime.value     = t;
+    hydroWakeUniforms.uFwdPhase.value = accumFwdPhase;
+    hydroWakeUniforms.uScrollZ.value  = accumScrollZ;
+    hydroWakeUniforms.uRevPhase.value = accumRevPhase;
+    hydroWakeUniforms.uFwdSpeed.value = smoothFwdSpeed;
+    hydroWakeUniforms.uFwdGear.value  = smoothFwdGear;
+    hydroWakeUniforms.uRevSpeed.value = smoothRevSpeed;
+    hydroWakeUniforms.uRevGear.value  = smoothRevGear;
+    hydroWakeUniforms.uOpacity.value += (((xrayAmt > 0.5 ? 0.55 : 1.0)) - hydroWakeUniforms.uOpacity.value) * damp;
 
     renderer.render(scene, camera);
   }

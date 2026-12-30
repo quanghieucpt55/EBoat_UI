@@ -140,6 +140,17 @@ class TelemetryModel : public QObject
     Q_PROPERTY(int sdCardStatus READ sdCardStatus NOTIFY protocolDetailChanged)
     Q_PROPERTY(int sdCsvCount READ sdCsvCount NOTIFY protocolDetailChanged)
     Q_PROPERTY(int sdOfflineQueueCount READ sdOfflineQueueCount NOTIFY protocolDetailChanged)
+    Q_PROPERTY(int d3BootId READ d3BootId NOTIFY protocolDetailChanged)
+    Q_PROPERTY(int d3Flags READ d3Flags NOTIFY protocolDetailChanged)
+    Q_PROPERTY(bool sdQueueFull READ sdQueueFull NOTIFY protocolDetailChanged)
+    Q_PROPERTY(bool sdQueueHighWater READ sdQueueHighWater NOTIFY protocolDetailChanged)
+    Q_PROPERTY(int d3EvtAcked READ d3EvtAcked NOTIFY protocolDetailChanged)
+    Q_PROPERTY(int d3EvtPending READ d3EvtPending NOTIFY protocolDetailChanged)
+    Q_PROPERTY(int d3EvtDropped READ d3EvtDropped NOTIFY protocolDetailChanged)
+    Q_PROPERTY(int d3CsvEvtCount READ d3CsvEvtCount NOTIFY protocolDetailChanged)
+    Q_PROPERTY(int d3TelPending READ d3TelPending NOTIFY protocolDetailChanged)
+    Q_PROPERTY(int d3TelAcked READ d3TelAcked NOTIFY protocolDetailChanged)
+    Q_PROPERTY(int d3DropCycles READ d3DropCycles NOTIFY protocolDetailChanged)
     Q_PROPERTY(bool dataFresh READ dataFresh NOTIFY protocolDetailChanged)
     Q_PROPERTY(double consumptionWhPerKm READ consumptionWhPerKm NOTIFY ecoMetricsChanged)
     Q_PROPERTY(bool consumptionMeasured READ consumptionMeasured NOTIFY ecoMetricsChanged)
@@ -149,6 +160,28 @@ class TelemetryModel : public QObject
     Q_PROPERTY(double solarOffsetPercent READ solarOffsetPercent NOTIFY ecoMetricsChanged)
     Q_PROPERTY(double fuelSavedLiters READ fuelSavedLiters NOTIFY ecoMetricsChanged)
     Q_PROPERTY(double co2SavedKg READ co2SavedKg NOTIFY ecoMetricsChanged)
+
+    // Chi tiết bộ sạc năng lượng mặt trời MPPT (RS485 Cổng 2 — Header A2/B2, FC04 10..28)
+    Q_PROPERTY(int mpptLinkState READ mpptLinkState NOTIFY mpptDetailChanged)
+    Q_PROPERTY(int mpptFaultCode READ mpptFaultCode NOTIFY mpptDetailChanged)
+    Q_PROPERTY(int mpptStatusFlags READ mpptStatusFlags NOTIFY mpptDetailChanged)
+    Q_PROPERTY(QString mpptModeText READ mpptModeText NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptPvVoltage READ mpptPvVoltage NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptChargeVoltage READ mpptChargeVoltage NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptChargeCurrent READ mpptChargeCurrent NOTIFY mpptDetailChanged)
+    Q_PROPERTY(int mpptPowerW READ mpptPowerW NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptBatteryVoltage READ mpptBatteryVoltage NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptLoadCurrent READ mpptLoadCurrent NOTIFY mpptDetailChanged)
+    Q_PROPERTY(int mpptModuleTempC READ mpptModuleTempC NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptTotalEnergyKwh READ mpptTotalEnergyKwh NOTIFY mpptDetailChanged)
+    Q_PROPERTY(int mpptTotalEnergyWh READ mpptTotalEnergyWh NOTIFY mpptDetailChanged)
+    Q_PROPERTY(QString mpptBatteryTypeText READ mpptBatteryTypeText NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptSetEqualizeV READ mpptSetEqualizeV NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptSetFloatV READ mpptSetFloatV NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptSetDischargeV READ mpptSetDischargeV NOTIFY mpptDetailChanged)
+    Q_PROPERTY(double mpptSetCurrentLimitA READ mpptSetCurrentLimitA NOTIFY mpptDetailChanged)
+    Q_PROPERTY(int mpptSlaveId READ mpptSlaveId NOTIFY mpptDetailChanged)
+    Q_PROPERTY(bool mpptDcOutputOn READ mpptDcOutputOn NOTIFY mpptDetailChanged)
 
 public:
     explicit TelemetryModel(QObject *parent = nullptr);
@@ -259,6 +292,17 @@ public:
     int sdCardStatus() const { return m_sdCardStatus; }
     int sdCsvCount() const { return m_sdCsvCount; }
     int sdOfflineQueueCount() const { return m_sdOfflineQueueCount; }
+    int d3BootId() const { return m_d3BootId; }
+    int d3Flags() const { return m_d3Flags; }
+    bool sdQueueFull() const { return m_sdQueueFull; }
+    bool sdQueueHighWater() const { return m_sdQueueHighWater; }
+    int d3EvtAcked() const { return m_d3EvtAcked; }
+    int d3EvtPending() const { return m_d3EvtPending; }
+    int d3EvtDropped() const { return m_d3EvtDropped; }
+    int d3CsvEvtCount() const { return m_d3CsvEvtCount; }
+    int d3TelPending() const { return m_d3TelPending; }
+    int d3TelAcked() const { return m_d3TelAcked; }
+    int d3DropCycles() const { return m_d3DropCycles; }
     bool dataFresh() const { return m_dataFresh; }
     double consumptionWhPerKm() const { return std::round(m_consumptionKwhPerKm * 1000.0); }
     bool consumptionMeasured() const { return m_consumptionMeasured; }
@@ -268,6 +312,27 @@ public:
     double solarOffsetPercent() const;
     double fuelSavedLiters() const;
     double co2SavedKg() const;
+
+    int mpptLinkState() const { return m_mpptLinkState; }
+    int mpptFaultCode() const { return m_mpptFaultCode; }
+    int mpptStatusFlags() const { return m_mpptStatusFlags; }
+    QString mpptModeText() const;
+    double mpptPvVoltage() const { return m_mpptPvVoltage; }
+    double mpptChargeVoltage() const { return m_mpptChargeVoltage; }
+    double mpptChargeCurrent() const { return m_mpptChargeCurrent; }
+    int mpptPowerW() const { return m_mpptPowerW; }
+    double mpptBatteryVoltage() const { return m_mpptBatteryVoltage; }
+    double mpptLoadCurrent() const { return m_mpptLoadCurrent; }
+    int mpptModuleTempC() const { return m_mpptModuleTempC; }
+    double mpptTotalEnergyKwh() const { return m_mpptTotalEnergyWh / 1000.0; }
+    int mpptTotalEnergyWh() const { return m_mpptTotalEnergyWh; }
+    QString mpptBatteryTypeText() const;
+    double mpptSetEqualizeV() const { return m_mpptSetEqualizeV; }
+    double mpptSetFloatV() const { return m_mpptSetFloatV; }
+    double mpptSetDischargeV() const { return m_mpptSetDischargeV; }
+    double mpptSetCurrentLimitA() const { return m_mpptSetCurrentLimitA; }
+    int mpptSlaveId() const { return m_mpptSlaveId; }
+    bool mpptDcOutputOn() const { return m_mpptDcOutputOn; }
 
     Q_INVOKABLE void setGearMode(const QString &mode);
     Q_INVOKABLE void clearHistory();
@@ -318,6 +383,7 @@ signals:
     void runtimeEstimateChanged();
     void protocolDetailChanged();
     void ecoMetricsChanged();
+    void mpptDetailChanged();
 
 private:
     struct HistoryItem {
@@ -463,12 +529,42 @@ private:
     int m_sdCardStatus = 0;
     int m_sdCsvCount = 0;
     int m_sdOfflineQueueCount = 0;
+    int m_d3BootId = 0;
+    int m_d3Flags = 0;
+    bool m_sdQueueFull = false;
+    bool m_sdQueueHighWater = false;
+    int m_d3EvtAcked = 0;
+    int m_d3EvtPending = 0;
+    int m_d3EvtDropped = 0;
+    int m_d3CsvEvtCount = 0;
+    int m_d3TelPending = 0;
+    int m_d3TelAcked = 0;
+    int m_d3DropCycles = 0;
     bool m_dataFresh = false;
     double m_driveEnergyKwh = 0.0;
     double m_solarEnergyKwh = 0.0;
     double m_shoreEnergyKwh = 0.0;
     QElapsedTimer m_sampleDtClock;
     int m_ecoSaveTick = 0;
+
+    int m_mpptLinkState = 0;
+    int m_mpptFaultCode = 0;
+    int m_mpptStatusFlags = 0;
+    double m_mpptPvVoltage = 0.0;
+    double m_mpptChargeVoltage = 0.0;
+    double m_mpptChargeCurrent = 0.0;
+    int m_mpptPowerW = 0;
+    double m_mpptBatteryVoltage = 0.0;
+    double m_mpptLoadCurrent = 0.0;
+    int m_mpptModuleTempC = 0;
+    int m_mpptTotalEnergyWh = 0;
+    int m_mpptBatteryType = 2;
+    double m_mpptSetEqualizeV = 0.0;
+    double m_mpptSetFloatV = 0.0;
+    double m_mpptSetDischargeV = 0.0;
+    double m_mpptSetCurrentLimitA = 0.0;
+    int m_mpptSlaveId = 1;
+    bool m_mpptDcOutputOn = false;
 };
 
 #endif // TELEMETRYMODEL_H

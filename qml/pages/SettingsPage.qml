@@ -57,11 +57,34 @@ Item {
     function sdSummaryText() {
         if (!Telemetry.boardOnline)
             return qsTr("Chờ kết nối VCU")
-        if (Telemetry.sdCardStatus === 1)
+        if (Telemetry.sdCardStatus === 1) {
+            if (Telemetry.sdOfflineQueueCount > 0 || Telemetry.d3TelPending > 0)
+                return qsTr("Chờ %1 SK · %2 gói").arg(Telemetry.sdOfflineQueueCount).arg(Telemetry.d3TelPending)
             return qsTr("Ghi OK · %1 CSV").arg(Telemetry.sdCsvCount)
+        }
         if (Telemetry.sdCardStatus === 2)
             return qsTr("Lỗi thẻ MicroSD")
         return qsTr("Chưa gắn thẻ SD")
+    }
+
+    function sdSyncDetailText() {
+        if (!Telemetry.boardOnline)
+            return qsTr("Chờ kết nối RS485 với mạch VCU...")
+        const sdBase = Telemetry.sdCardStatus === 1
+                     ? qsTr("SD OK (%1 CSV · %2 SK)").arg(Telemetry.sdCsvCount).arg(Telemetry.d3CsvEvtCount)
+                     : (Telemetry.sdCardStatus === 2 ? qsTr("Lỗi thẻ MicroSD") : qsTr("Chưa gắn thẻ SD"))
+        if (Telemetry.d3BootId > 0 || Telemetry.d3EvtAcked > 0 || Telemetry.d3TelAcked > 0
+                || Telemetry.sdOfflineQueueCount > 0 || Telemetry.d3TelPending > 0 || Telemetry.d3DropCycles > 0) {
+            return sdBase
+                   + qsTr(" · Chờ %1 SK/%2 gói · Đã đồng bộ %3 SK/%4 gói · Rớt 4G: %5 (Phiên #%6)")
+                     .arg(Telemetry.sdOfflineQueueCount)
+                     .arg(Telemetry.d3TelPending)
+                     .arg(Telemetry.d3EvtAcked)
+                     .arg(Telemetry.d3TelAcked)
+                     .arg(Telemetry.d3DropCycles)
+                     .arg(Telemetry.d3BootId)
+        }
+        return sdBase + qsTr(" · Tự lưu đệm bền vững vùng lõm sóng")
     }
 
     // ── Khung thẻ chuẩn CardFrame ──────────────────────────────────────────
@@ -868,10 +891,19 @@ Item {
             ProtocolCard {
                 iconName: "solar"
                 busTitle: qsTr("Màn hình (A1/B1) · Sạc MPPT (A2/B2)")
-                busDetail: Telemetry.dataSourceText + qsTr(" · MPPT Solar 2,56 kWp")
+                busDetail: Telemetry.mpptLinkState === 1
+                           ? qsTr("A1/B1 OK · A2/B2: %1 · PV %2V · %3W · %4°C")
+                             .arg(Telemetry.mpptModeText)
+                             .arg(Telemetry.mpptPvVoltage.toFixed(1))
+                             .arg(Telemetry.mpptPowerW)
+                             .arg(Telemetry.mpptModuleTempC)
+                           : (Telemetry.dataSourceText + qsTr(" · Chờ MPPT (Header A2/B2)"))
                 statusText: !Telemetry.displayConnected ? qsTr("MẤT A1/B1")
-                          : (Telemetry.mpptConnected ? qsTr("KẾT NỐI OK") : qsTr("LỖI A2/B2"))
-                level: !Telemetry.displayConnected ? "err" : (Telemetry.mpptConnected ? "ok" : "warn")
+                          : (Telemetry.mpptConnected ? qsTr("MPPT OK")
+                          : (Telemetry.mpptLinkState === 0 ? qsTr("ĐANG DÒ") : qsTr("MẤT A2/B2")))
+                level: !Telemetry.displayConnected ? "err"
+                     : (Telemetry.mpptFaultCode === 2 ? "err"
+                     : (Telemetry.mpptConnected ? "ok" : "warn"))
             }
 
             ProtocolCard {
@@ -889,16 +921,16 @@ Item {
 
             ProtocolCard {
                 iconName: "signal"
-                busTitle: qsTr("GPRS/4G & Lưu đệm Thẻ nhớ MicroSD")
-                busDetail: root.sdSummaryText()
-                           + (Telemetry.sdOfflineQueueCount > 0
-                              ? qsTr(" · %1 gói chờ gửi bù").arg(Telemetry.sdOfflineQueueCount)
-                              : qsTr(" · Tự lưu đệm vùng lõm sóng"))
-                statusText: Telemetry.mqttConnected ? qsTr("4G ONLINE")
+                busTitle: qsTr("GPRS/4G & Hộp đen Thẻ nhớ MicroSD")
+                busDetail: root.sdSyncDetailText()
+                statusText: Telemetry.sdQueueFull ? qsTr("ĐỆM ĐẦY")
+                          : (Telemetry.mqttConnected ? qsTr("4G ONLINE")
                           : (Telemetry.boardNetworkSignalLevel > 0
                              ? qsTr("SÓNG %1/4").arg(Telemetry.boardNetworkSignalLevel)
-                             : qsTr("ĐỆM SD"))
-                level: Telemetry.mqttConnected || Telemetry.boardNetworkSignalLevel >= 2 ? "ok" : "warn"
+                             : qsTr("ĐỆM SD")))
+                level: Telemetry.sdQueueFull ? "err"
+                     : (Telemetry.sdQueueHighWater ? "warn"
+                     : (Telemetry.mqttConnected || Telemetry.boardNetworkSignalLevel >= 2 ? "ok" : "warn"))
             }
         }
 

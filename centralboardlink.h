@@ -23,7 +23,25 @@ class QModbusRtuSerialClient;
 namespace CentralBoardMap {
 constexpr int IrSignalQuality    = 0;    // % sóng SIM
 constexpr int IrBmsStatus        = 1;    // 0 ok, 1 cảnh báo, 2 lỗi nghiêm trọng
-constexpr int IrSolarFault       = 10;   // 0 ok, !=0 lỗi MPPT Solar
+constexpr int IrSolarFault       = 10;   // 0=OK, 1=Mất kết nối RS485 MPPT (A2/B2), 2=Lỗi bảo vệ MPPT
+constexpr int IrMpptLinkState    = 11;   // 0=Đang dò, 1=ONLINE, 2=Mất kết nối (Timeout)
+constexpr int IrMpptStatusFlags  = 12;   // Raw bitmap 40004 (b0..5 lỗi/PV thấp, b6..9 chế độ sạc, b15 Standby)
+constexpr int IrMpptPvVolt       = 13;   // V x10 (0.1 V)
+constexpr int IrMpptChgVolt      = 14;   // V x10 (0.1 V)
+constexpr int IrMpptChgCurr      = 15;   // A x10 (0.1 A)
+constexpr int IrMpptPowerW       = 16;   // W (1 W)
+constexpr int IrMpptBattVolt     = 17;   // V x10 (0.1 V)
+constexpr int IrMpptLoadCurr     = 18;   // A x10 (0.1 A)
+constexpr int IrMpptModuleTemp   = 19;   // °C int16
+constexpr int IrMpptEnergyWhHi   = 20;   // u32 HI Wh
+constexpr int IrMpptEnergyWhLo   = 21;   // u32 LO Wh
+constexpr int IrMpptBattType     = 22;   // 0=Lead, 1=GEL, 2=LiFePO4, 3=Li-ion, 4=User
+constexpr int IrMpptSetEqVolt    = 23;   // V x10
+constexpr int IrMpptSetFloatVolt = 24;   // V x10
+constexpr int IrMpptSetDischgV   = 25;   // V x10
+constexpr int IrMpptSetCurrLim   = 26;   // A x10
+constexpr int IrMpptSlaveDcInfo  = 27;   // (slave_id << 8) | dc_output_state
+constexpr int IrMpptAgeMs        = 28;   // ms, 0xFFFF = chưa từng nhận
 constexpr int IrPackVoltage      = 32;   // V x10
 constexpr int IrPackCurrent      = 33;   // A x10, int16, dấu theo BMS JK
 constexpr int IrPackSoc          = 34;   // %
@@ -81,6 +99,23 @@ constexpr int IrD1ThrRaw         = 167;  // ga THÔ 0..255, 0xFFFF = mất
 constexpr int IrD1DirState       = 169;  // 0 N, 1 T, 2 L, 3 xung đột, 4 ngoài miền, 0xFFFF mất
 constexpr int IrD1BrakeFb        = 171;
 constexpr int IrD1VcuCmdStatus   = 172;  // b0 YPC b1 contactor b2 disable_motor b3 KSI b4 N1 b5 N2 b6 interlock ga b8-10 vcu_state
+// Khối Đợt 3 của VCU (chỉ đọc, FC04 184..199): Hộp đen SD & Đồng bộ bù 4G/MQTT
+constexpr int IrD3BootIdLo       = 184;  // mã phiên khởi động VCU
+constexpr int IrD3ResetReason    = 185;  // cờ RCC->CSR
+constexpr int IrD3SyncState      = 186;  // 0=IDLE, 1=WAIT_LINK, 2=IN_FLIGHT, 3=BACKOFF, 4=COMMIT_PENDING
+constexpr int IrD3Flags          = 187;  // b0=SD_OK b2=QUEUE_FULL b3=HIGH_WATER b6=MQTT_UP b10=TEL_PENDING
+constexpr int IrD3EvtGenerated   = 188;
+constexpr int IrD3EvtPersisted   = 189;
+constexpr int IrD3EvtAcked       = 190;  // tổng sự kiện đã đồng bộ thành công (khớp PUBACK)
+constexpr int IrD3EvtPending     = 191;  // số sự kiện đang chờ đẩy bù trong EVT_Q.BIN
+constexpr int IrD3EvtDropped     = 192;  // số sự kiện bị từ chối khi đầy (không ghi đè im lặng)
+constexpr int IrD3RetryCnt       = 193;
+constexpr int IrD3BadAckCnt      = 194;
+constexpr int IrD3SdErrCnt       = 195;
+constexpr int IrD3CsvEvtCnt      = 196;  // tổng dòng sự kiện đã ghi vào EVENTS.CSV
+constexpr int IrD3TelPending     = 197;  // số gói telemetry 350B (30s/điểm) đang chờ trong TEL_Q.BIN
+constexpr int IrD3TelAcked       = 198;  // tổng gói telemetry 350B đã đẩy bù lên scharge/backup/<ID>
+constexpr int IrD3DropCycles     = 199;  // số lần mất kết nối 4G/MQTT trong phiên chạy
 // Khối Hành trình GPS của VCU (chỉ đọc, FC04 200..227, u32/s32 HI word trước)
 constexpr int IrTripSnapSeqHi    = 200;
 constexpr int IrTripSnapSeqLo    = 201;

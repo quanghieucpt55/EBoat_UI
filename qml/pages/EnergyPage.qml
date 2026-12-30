@@ -11,6 +11,7 @@ Item {
     id: root
 
     property bool cellOverlayOpen: false
+    property bool mpptOverlayOpen: false
 
     readonly property int pad: 10
     readonly property int stripHeight: 84
@@ -28,7 +29,8 @@ Item {
                                         && Telemetry.shoreChargePowerKw > 0.1
 
     readonly property bool solarActive: Telemetry.solarPowerValid
-                                        && Telemetry.solarPowerKw > 0.1
+                                        && (Telemetry.mpptPowerW >= 20
+                                            || (Telemetry.mpptStatusFlags & 0x03C0) !== 0)
 
     readonly property bool regenActive: Telemetry.regenSupported && Telemetry.regenActive
 
@@ -89,6 +91,13 @@ Item {
         shorePowerValid: Telemetry.shoreChargePowerValid
         solarPowerKw:    Telemetry.solarPowerKw
         solarPowerValid: Telemetry.solarPowerValid
+        mpptOnline:      Telemetry.mpptLinkState === 1
+        mpptFault:       Telemetry.mpptFaultCode === 2 || (Telemetry.mpptStatusFlags & 0x002F) !== 0
+        mpptModeText:    Telemetry.mpptModeText
+        mpptPvVoltage:   Telemetry.mpptPvVoltage
+        mpptChargeCurrent: Telemetry.mpptChargeCurrent
+        mpptPowerW:      Telemetry.mpptPowerW
+        mpptTempC:       Telemetry.mpptModuleTempC
         batteryPowerKw:  Telemetry.batteryPowerKw
         batterySoc:      Telemetry.batterySoc
 
@@ -108,6 +117,7 @@ Item {
         imdFault:        Telemetry.imdFault
 
         onBatteryTapped: root.cellOverlayOpen = true
+        onMpptTapped:    root.mpptOverlayOpen = true
     }
 
     EnergyStrip {
@@ -156,6 +166,8 @@ Item {
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 8
                 elide: Text.ElideRight
                 text: sbox.label
                 color: Theme.cardLabel
@@ -168,6 +180,8 @@ Item {
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 10
                 elide: Text.ElideRight
                 text: sbox.value
                 color: sbox.valueColor
@@ -409,6 +423,258 @@ Item {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Overlay chi tiết Sạc Năng lượng Mặt trời MPPT ───────────────────────
+    Rectangle {
+        anchors.fill: parent
+        visible: root.mpptOverlayOpen
+        z: 21
+        color: Theme.alpha("#040E16", 0.92)
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.mpptOverlayOpen = false
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 24, 680)
+            height: Math.min(parent.height - 24, 420)
+            radius: 10
+            border.width: 1
+            border.color: Theme.alpha(Theme.cyan, 0.5)
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#0F2637" }
+                GradientStop { position: 1.0; color: "#0A1B28" }
+            }
+
+            MouseArea { anchors.fill: parent }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                height: 2
+                radius: 1
+                color: Theme.alpha(Theme.green, 0.65)
+            }
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 16
+                spacing: 12
+
+                Item {
+                    width: parent.width
+                    height: 32
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10
+
+                        Text {
+                            text: qsTr("Sạc Năng lượng Mặt trời (MPPT)")
+                            color: Theme.cardValue
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 17
+                            font.bold: true
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Rectangle {
+                            height: 22
+                            width: mpptBadgeTxt.implicitWidth + 16
+                            radius: 11
+                            anchors.verticalCenter: parent.verticalCenter
+                            readonly property color bColor: (Telemetry.mpptFaultCode !== 0 || (Telemetry.mpptStatusFlags & 0x002F) !== 0)
+                                                            ? Theme.danger
+                                                            : (Telemetry.mpptLinkState !== 1 ? Theme.warning
+                                                            : (root.solarActive ? Theme.green : Theme.cyan))
+                            color: Theme.alpha(bColor, 0.18)
+                            border.width: 1
+                            border.color: Theme.alpha(bColor, 0.6)
+
+                            Text {
+                                id: mpptBadgeTxt
+                                anchors.centerIn: parent
+                                text: Telemetry.mpptModeText
+                                color: parent.bColor
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 28
+                        radius: 14
+                        width: mpptCloseTxt.implicitWidth + 28
+                        color: mpptCloseArea.pressed ? Theme.alpha(Theme.cyan, 0.30) : "#07141F"
+                        border.width: 1
+                        border.color: Theme.alpha(Theme.cyan, 0.65)
+
+                        Text {
+                            id: mpptCloseTxt
+                            anchors.centerIn: parent
+                            text: qsTr("Đóng ✕")
+                            color: Theme.cyan
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        MouseArea {
+                            id: mpptCloseArea
+                            anchors.fill: parent
+                            anchors.margins: -6
+                            onClicked: root.mpptOverlayOpen = false
+                        }
+                    }
+                }
+
+                // Hàng 1: 4 chỉ số vận hành tức thời
+                Row {
+                    id: mpptTopRow
+                    width: parent.width
+                    spacing: 8
+                    readonly property real boxW: (width - 3 * spacing) / 4
+
+                    SummaryBox {
+                        width: mpptTopRow.boxW
+                        label: qsTr("ÁP TẤM PIN PV")
+                        value: Telemetry.mpptLinkState === 1 ? (Telemetry.mpptPvVoltage.toFixed(1) + " V") : "—"
+                        valueColor: Telemetry.mpptPvVoltage > 10 ? Theme.green : Theme.cardValue
+                    }
+
+                    SummaryBox {
+                        width: mpptTopRow.boxW
+                        label: qsTr("CÔNG SUẤT SẠC")
+                        value: Telemetry.mpptLinkState === 1
+                               ? (Telemetry.mpptPowerW >= 1000
+                                  ? (Telemetry.solarPowerKw.toFixed(2) + " kW")
+                                  : (Telemetry.mpptPowerW + " W"))
+                               : "—"
+                        valueColor: Telemetry.mpptPowerW >= 20 ? Theme.green : Theme.cyan
+                    }
+
+                    SummaryBox {
+                        width: mpptTopRow.boxW
+                        label: qsTr("ÁP · DÒNG SẠC")
+                        value: Telemetry.mpptLinkState === 1
+                               ? (Telemetry.mpptChargeVoltage.toFixed(1) + " V · " + Telemetry.mpptChargeCurrent.toFixed(1) + " A")
+                               : "—"
+                        valueColor: Theme.cardValue
+                    }
+
+                    SummaryBox {
+                        width: mpptTopRow.boxW
+                        label: qsTr("NHIỆT ĐỘ MPPT")
+                        value: Telemetry.mpptLinkState === 1 ? (Telemetry.mpptModuleTempC + " °C") : "—"
+                        valueColor: Telemetry.mpptModuleTempC >= 70 ? Theme.danger
+                                  : Telemetry.mpptModuleTempC >= 55 ? Theme.warning : Theme.green
+                    }
+                }
+
+                // Hàng 2: Lưới 2x3 thông số tích lũy & cấu hình bộ điều khiển MPPT
+                Grid {
+                    id: mpptCfgGrid
+                    width: parent.width
+                    columns: 3
+                    spacing: 8
+                    readonly property real boxW: (width - 2 * spacing) / 3
+
+                    SummaryBox {
+                        width: mpptCfgGrid.boxW
+                        height: 62
+                        label: qsTr("TỔNG SẢN LƯỢNG MPPT")
+                        value: (Telemetry.mpptLinkState === 1 || Telemetry.mpptTotalEnergyWh > 0)
+                               ? (Telemetry.mpptTotalEnergyWh >= 1000
+                                  ? (Telemetry.mpptTotalEnergyKwh.toFixed(2) + " kWh")
+                                  : (Telemetry.mpptTotalEnergyWh + " Wh"))
+                               : "—"
+                        valueColor: Theme.green
+                    }
+
+                    SummaryBox {
+                        width: mpptCfgGrid.boxW
+                        height: 62
+                        label: qsTr("ÁP CỰC PIN ĐO TẠI MPPT")
+                        value: Telemetry.mpptLinkState === 1 ? (Telemetry.mpptBatteryVoltage.toFixed(1) + " V") : "—"
+                        valueColor: Theme.cyan
+                    }
+
+                    SummaryBox {
+                        width: mpptCfgGrid.boxW
+                        height: 62
+                        label: qsTr("HỆ PIN CÀI ĐẶT")
+                        value: Telemetry.mpptLinkState === 1 ? Telemetry.mpptBatteryTypeText : "—"
+                        valueColor: Theme.cardValue
+                    }
+
+                    SummaryBox {
+                        width: mpptCfgGrid.boxW
+                        height: 62
+                        label: qsTr("ÁP SẠC ĐẦY · THẢ NỔI")
+                        value: Telemetry.mpptSetEqualizeV > 0
+                               ? (Telemetry.mpptSetEqualizeV.toFixed(1) + " V / " + Telemetry.mpptSetFloatV.toFixed(1) + " V")
+                               : "—"
+                        valueColor: Theme.cardValue
+                    }
+
+                    SummaryBox {
+                        width: mpptCfgGrid.boxW
+                        height: 62
+                        label: qsTr("DÒNG SẠC TỐI ĐA · CẮT XẢ")
+                        value: Telemetry.mpptSetCurrentLimitA > 0
+                               ? (Telemetry.mpptSetCurrentLimitA.toFixed(1) + " A · " + Telemetry.mpptSetDischargeV.toFixed(1) + " V")
+                               : "—"
+                        valueColor: Theme.cardValue
+                    }
+
+                    SummaryBox {
+                        width: mpptCfgGrid.boxW
+                        height: 62
+                        label: qsTr("KẾT NỐI · NGÕ PHỤ TẢI")
+                        value: Telemetry.mpptLinkState === 1
+                               ? qsTr("Đã kết nối · Tải %1")
+                                 .arg(Telemetry.mpptDcOutputOn ? qsTr("Bật") : qsTr("Tắt"))
+                               : (Telemetry.mpptLinkState === 0 ? qsTr("Đang dò") : qsTr("Mất kết nối"))
+                        valueColor: Telemetry.mpptLinkState === 1 ? Theme.cyan : Theme.warning
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 52
+                    radius: 8
+                    color: "#07141F"
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.cyan, 0.22)
+
+                    Text {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        verticalAlignment: Text.AlignVCenter
+                        wrapMode: Text.WordWrap
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 12
+                        color: Theme.cardLabel
+                        text: Telemetry.mpptLinkState === 1
+                              ? (root.solarActive
+                                 ? qsTr("● Bộ sạc MPPT đang nạp điện trực tiếp từ tấm pin mặt trời vào hệ thống pin.")
+                                 : qsTr("● Bộ sạc MPPT hoạt động bình thường — đang ở chế độ chờ nắng (tự động sạc khi đủ ánh sáng)."))
+                              : qsTr("⚠ Chưa nhận tín hiệu từ bộ sạc mặt trời — vui lòng kiểm tra nguồn cấp và dây kết nối bộ sạc MPPT.")
                     }
                 }
             }

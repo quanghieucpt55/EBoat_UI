@@ -28,7 +28,7 @@ CentralBoardLink::CentralBoardLink(const CentralBoardConfig &config, QObject *pa
         { Map::InputRegisters, 40,  30, false },  // điện áp cell 1..30
         { Map::InputRegisters, 70,  19, false },  // cell min/max, cảnh báo BMS, GPS active, IMD
         { Map::InputRegisters, 102, 43, false },  // driver, event, cảnh báo, GPS, trạng thái MQTT/SD (102..144)
-        { Map::InputRegisters, 160, 24, false },  // Đợt 1: trạng thái lệnh VCU, chất lượng dữ liệu
+        { Map::InputRegisters, 160, 40, false },  // Đợt 1 (160..183) + Đợt 3 Hộp đen SD & Đồng bộ 4G (184..199)
         { Map::InputRegisters, 200, 28, false },  // Hành trình GPS VCU (ĐÃ ĐI, CÁCH ĐIỂM XUẤT PHÁT, THỜI GIAN)
         { Map::HoldingRegisters, CentralBoardMap::HoldingFirst, CentralBoardMap::HoldingSpan, true },
         { Map::Coils,          0,   CentralBoardMap::CoilCount, false },

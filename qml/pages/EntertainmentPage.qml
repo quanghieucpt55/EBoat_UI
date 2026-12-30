@@ -660,7 +660,12 @@ Item {
                     bigValue: Telemetry.solarEnergyKwh.toFixed(2)
                     unitText: "kWh"
                     valueTone: Theme.green
-                    subNote: qsTr("Bù %1% · 2,56 kWp").arg(Telemetry.solarOffsetPercent.toFixed(0))
+                    subNote: Telemetry.mpptLinkState === 1
+                             ? qsTr("%1 W · PV %2 V · %3°C")
+                               .arg(Telemetry.mpptPowerW)
+                               .arg(Telemetry.mpptPvVoltage.toFixed(1))
+                               .arg(Telemetry.mpptModuleTempC)
+                             : qsTr("Bù %1% · 2,56 kWp").arg(Telemetry.solarOffsetPercent.toFixed(0))
                 }
 
                 KpiHeroTile {

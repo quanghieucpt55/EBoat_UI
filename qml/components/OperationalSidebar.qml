@@ -311,7 +311,12 @@ Item {
                     Text {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        text: Telemetry.batteryVoltage.toFixed(0) + " V  |  "
+                        width: Math.min(implicitWidth, parent.width * 0.56)
+                        horizontalAlignment: Text.AlignRight
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 10
+                        elide: Text.ElideRight
+                        text: Telemetry.batteryVoltage.toFixed(1) + " V | "
                               + Math.abs(Telemetry.batteryCurrent).toFixed(1) + " A"
                         color: root.valueColor
                         font.family: Theme.fontFamily
@@ -498,13 +503,20 @@ Item {
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: chip.kohm + " kΩ"
+                        width: Math.max(20, chip.width - 22 - 7 - 16)
+                        horizontalAlignment: Text.AlignHCenter
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 10
+                        elide: Text.ElideRight
+                        text: chip.kohm >= 65535
+                              ? "> 50 MΩ"
+                              : (chip.kohm >= 1000
+                                 ? ((chip.kohm / 1000.0).toFixed(1) + " MΩ")
+                                 : (chip.kohm + " kΩ"))
                         color: root.valueColor
                         font.family: Theme.fontFamily
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                        width: Math.max(20, chip.width - 22 - 7 - 14)
                     }
                 }
             }
@@ -550,14 +562,14 @@ Item {
                         width: (parent.width - parent.spacing) / 2
                         polarity: "+"
                         kohm: Telemetry.imdPosRisoKohm
-                        accent: Theme.cyan
+                        accent: Telemetry.imdFault ? Theme.red : Theme.cyan
                     }
 
                     PolarityChip {
                         width: (parent.width - parent.spacing) / 2
                         polarity: "−"
                         kohm: Telemetry.imdNegRisoKohm
-                        accent: Telemetry.imdFault ? Theme.red : Theme.textMuted
+                        accent: Telemetry.imdFault ? Theme.red : Theme.cyan
                     }
                 }
             }

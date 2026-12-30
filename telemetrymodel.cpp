@@ -332,6 +332,28 @@ void TelemetryModel::advance()
         emit protocolDetailChanged();
     }
 
+    // Demo chi tiết MPPT Solar (chỉ khi chạy mô phỏng không có VCU)
+    {
+        m_mpptLinkState = 1;
+        m_mpptFaultCode = 0;
+        m_mpptStatusFlags = solarValid ? 0x0200 : 0x8000;
+        m_mpptPvVoltage = solarValid ? roundTo(118.0 + 6.0 * std::sin(m_elapsedS * 0.2), 1) : 0.0;
+        m_mpptChargeVoltage = roundTo(voltage + (solarValid ? 0.4 : 0.0), 1);
+        m_mpptChargeCurrent = solarValid ? roundTo(solarKw * 1000.0 / std::max(1.0, m_mpptChargeVoltage), 1) : 0.0;
+        m_mpptPowerW = solarValid ? int(std::round(solarKw * 1000.0)) : 0;
+        m_mpptBatteryVoltage = roundTo(voltage, 1);
+        m_mpptModuleTempC = 28 + (solarValid ? 6 : 0);
+        m_mpptTotalEnergyWh = int(std::round(m_solarEnergyKwh * 1000.0));
+        m_mpptBatteryType = 2;
+        m_mpptSetEqualizeV = 87.6;
+        m_mpptSetFloatV = 87.6;
+        m_mpptSetDischargeV = 68.4;
+        m_mpptSetCurrentLimitA = 40.0;
+        m_mpptSlaveId = 1;
+        m_mpptDcOutputOn = false;
+        emit mpptDetailChanged();
+    }
+
     // --- Publish ----------------------------------------------------------
     if (assignRounded(m_speedKmh, speed, 1))
         emit speedKmhChanged();
@@ -893,13 +915,30 @@ void TelemetryModel::applyBoardOffline()
             emit runtimeEstimateChanged();
         }
 
-        if (m_bmsCanConnected || m_mpptConnected || m_mqttConnected || m_dataFresh) {
+        if (m_bmsCanConnected || m_mpptConnected || m_mqttConnected || m_dataFresh
+            || m_sdQueueFull || m_sdQueueHighWater) {
             m_bmsCanConnected = false;
             m_mpptConnected = false;
             m_mqttConnected = false;
+            m_sdQueueFull = false;
+            m_sdQueueHighWater = false;
             m_dataFresh = false;
             m_sampleDtClock.invalidate();
             emit protocolDetailChanged();
+        }
+
+        if (m_mpptLinkState != 0 || m_mpptPowerW != 0 || m_mpptPvVoltage != 0.0) {
+            m_mpptLinkState = 0;
+            m_mpptFaultCode = 0;
+            m_mpptStatusFlags = 0;
+            m_mpptPvVoltage = 0.0;
+            m_mpptChargeVoltage = 0.0;
+            m_mpptChargeCurrent = 0.0;
+            m_mpptPowerW = 0;
+            m_mpptBatteryVoltage = 0.0;
+            m_mpptLoadCurrent = 0.0;
+            m_mpptModuleTempC = 0;
+            emit mpptDetailChanged();
         }
     }
 
@@ -1051,12 +1090,80 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
         m_consumptionMeasured = true;
         emit ecoMetricsChanged();
     }
+    // --- MPPT Solar thực tế từ VCU (FC04 10..28, RS485 Header A2/B2) ------
+    const int mpptFault = int(in[size_t(M::IrSolarFault)]);
+    const int mpptLink  = int(in[size_t(M::IrMpptLinkState)]);
+    const bool mpptOnline = (mpptLink == 1);
+    const int mpptFlags = mpptOnline ? int(in[size_t(M::IrMpptStatusFlags)]) : 0;
+    const double mpptPvV = mpptOnline ? (in[size_t(M::IrMpptPvVolt)] / 10.0) : 0.0;
+    const double mpptChgV = mpptOnline ? (in[size_t(M::IrMpptChgVolt)] / 10.0) : 0.0;
+    const double mpptChgA = mpptOnline ? (in[size_t(M::IrMpptChgCurr)] / 10.0) : 0.0;
+    const int mpptPwrW = mpptOnline ? int(in[size_t(M::IrMpptPowerW)]) : 0;
+    const double mpptBatV = mpptOnline ? (in[size_t(M::IrMpptBattVolt)] / 10.0) : 0.0;
+    const double mpptLoadA = mpptOnline ? (in[size_t(M::IrMpptLoadCurr)] / 10.0) : 0.0;
+    const int mpptTempC = mpptOnline ? int(qint16(in[size_t(M::IrMpptModuleTemp)])) : 0;
+    const int mpptWh = int(u32(M::IrMpptEnergyWhHi, M::IrMpptEnergyWhLo));
+    const int mpptBatType = int(in[size_t(M::IrMpptBattType)]);
+    const double mpptEqV = in[size_t(M::IrMpptSetEqVolt)] / 10.0;
+    const double mpptFltV = in[size_t(M::IrMpptSetFloatVolt)] / 10.0;
+    const double mpptDisV = in[size_t(M::IrMpptSetDischgV)] / 10.0;
+    const double mpptLimA = in[size_t(M::IrMpptSetCurrLim)] / 10.0;
+    const quint16 slaveDc = in[size_t(M::IrMpptSlaveDcInfo)];
+    const int mpptId = (slaveDc >> 8) > 0 ? int(slaveDc >> 8) : 1;
+    const bool mpptDcOn = (slaveDc & 0x01u) != 0;
+
+    if (m_mpptLinkState != mpptLink || m_mpptFaultCode != mpptFault || m_mpptStatusFlags != mpptFlags
+        || !qFuzzyCompare(m_mpptPvVoltage + 1.0, mpptPvV + 1.0)
+        || !qFuzzyCompare(m_mpptChargeVoltage + 1.0, mpptChgV + 1.0)
+        || !qFuzzyCompare(m_mpptChargeCurrent + 1.0, mpptChgA + 1.0)
+        || m_mpptPowerW != mpptPwrW
+        || !qFuzzyCompare(m_mpptBatteryVoltage + 1.0, mpptBatV + 1.0)
+        || !qFuzzyCompare(m_mpptLoadCurrent + 1.0, mpptLoadA + 1.0)
+        || m_mpptModuleTempC != mpptTempC
+        || m_mpptTotalEnergyWh != mpptWh
+        || m_mpptBatteryType != mpptBatType
+        || !qFuzzyCompare(m_mpptSetEqualizeV + 1.0, mpptEqV + 1.0)
+        || !qFuzzyCompare(m_mpptSetCurrentLimitA + 1.0, mpptLimA + 1.0)
+        || m_mpptSlaveId != mpptId || m_mpptDcOutputOn != mpptDcOn) {
+        m_mpptLinkState = mpptLink;
+        m_mpptFaultCode = mpptFault;
+        m_mpptStatusFlags = mpptFlags;
+        m_mpptPvVoltage = mpptPvV;
+        m_mpptChargeVoltage = mpptChgV;
+        m_mpptChargeCurrent = mpptChgA;
+        m_mpptPowerW = mpptPwrW;
+        m_mpptBatteryVoltage = mpptBatV;
+        m_mpptLoadCurrent = mpptLoadA;
+        m_mpptModuleTempC = mpptTempC;
+        m_mpptTotalEnergyWh = mpptWh;
+        m_mpptBatteryType = mpptBatType;
+        m_mpptSetEqualizeV = mpptEqV;
+        m_mpptSetFloatV = mpptFltV;
+        m_mpptSetDischargeV = mpptDisV;
+        m_mpptSetCurrentLimitA = mpptLimA;
+        m_mpptSlaveId = mpptId;
+        m_mpptDcOutputOn = mpptDcOn;
+        emit mpptDetailChanged();
+    }
+
+    const bool mpptActivelyCharging = mpptOnline
+        && (mpptPwrW >= 20 || (mpptFlags & 0x03C0) != 0 || coil[size_t(M::CoilLogoSolar)]);
+    const double liveSolarKw = mpptOnline ? (mpptPwrW / 1000.0) : 0.0;
+    assignValue(this, m_solarPowerValid, mpptOnline, &TelemetryModel::solarPowerValidChanged);
+    assignRoundedValue(this, m_solarPowerKw, liveSolarKw, 2, &TelemetryModel::solarPowerKwChanged);
+
+    // Đồng bộ sản lượng tích lũy thực từ thanh ghi 40019..40020 của bộ MPPT nếu lớn hơn bộ đếm phiên
+    if ((mpptOnline || mpptWh > 0) && (mpptWh / 1000.0) > m_solarEnergyKwh + 0.005) {
+        m_solarEnergyKwh = mpptWh / 1000.0;
+        emit ecoMetricsChanged();
+    }
+
     const double dtBoard = m_sampleDtClock.isValid()
                                ? std::clamp(m_sampleDtClock.restart() / 1000.0, 0.05, 3.0)
                                : (m_sampleDtClock.start(), 0.35);
     const double effectiveDriveKw = motorValid ? std::max(0.0, motorKw) : std::max(0.0, packKw);
-    const bool solarCharging = !coil[size_t(M::CoilChargePlug)] && packKw < -0.05;
-    const double effectiveSolarKw = solarCharging ? std::abs(packKw) : 0.0;
+    const double effectiveSolarKw = mpptOnline ? liveSolarKw
+                                               : ((!coil[size_t(M::CoilChargePlug)] && packKw < -0.05) ? std::abs(packKw) : 0.0);
     const double effectiveShoreKw = (coil[size_t(M::CoilChargePlug)] && packKw < -0.05) ? std::abs(packKw) : 0.0;
     accumulateEcoEnergy(dtBoard, effectiveDriveKw, effectiveSolarKw, effectiveShoreKw);
 
@@ -1065,8 +1172,12 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
                                       0.0, 199.0);
 
     QString chargeSource = QStringLiteral("none");
-    if (packKw < -0.05)
-        chargeSource = coil[size_t(M::CoilChargePlug)] ? QStringLiteral("shore") : QStringLiteral("unknown");
+    if (coil[size_t(M::CoilChargePlug)] && packKw < -0.05)
+        chargeSource = QStringLiteral("shore");
+    else if (mpptActivelyCharging)
+        chargeSource = QStringLiteral("solar");
+    else if (packKw < -0.05)
+        chargeSource = QStringLiteral("unknown");
 
     const int signalPercent = in[size_t(M::IrSignalQuality)];
     const int signalLevel = signalPercent <= 0 ? 0 : qBound(1, (signalPercent + 24) / 25, 4);
@@ -1220,15 +1331,30 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
                     &TelemetryModel::runtimeEstimateChanged);
 
         const bool bmsCanOk = (in[size_t(M::IrBmsCommFault)] == 0) && (voltage > 5.0 || m_cellCount > 0 || soc > 0.0);
-        const bool mpptOk = (in[size_t(M::IrSolarFault)] == 0);
+        const bool mpptOk = mpptOnline && (mpptFault == 0);
         const bool mqttOk = (in[size_t(M::IrSysMqttOk)] != 0);
         const int sdStat = int(in[size_t(M::IrSysSdStatus)]);
         const int sdCsv = int(in[size_t(M::IrSysSdCsvCount)]);
         const int sdOff = int(in[size_t(M::IrSysSdOfflineCnt)]);
+        const int d3Boot = int(in[size_t(M::IrD3BootIdLo)]);
+        const int d3Flg = int(in[size_t(M::IrD3Flags)]);
+        const bool qFull = (d3Flg & (1 << 2)) != 0;      // EVT_SYNC_FLAG_QUEUE_FULL
+        const bool qHighWater = (d3Flg & (1 << 3)) != 0; // EVT_SYNC_FLAG_QUEUE_HIGH_WATER (>= 80%)
+        const int d3Ack = int(in[size_t(M::IrD3EvtAcked)]);
+        const int d3Pend = int(in[size_t(M::IrD3EvtPending)]);
+        const int d3Drop = int(in[size_t(M::IrD3EvtDropped)]);
+        const int d3CsvEvt = int(in[size_t(M::IrD3CsvEvtCnt)]);
+        const int d3TelPend = int(in[size_t(M::IrD3TelPending)]);
+        const int d3TelAck = int(in[size_t(M::IrD3TelAcked)]);
+        const int d3Drops = int(in[size_t(M::IrD3DropCycles)]);
         const bool fresh = drvCanLive && (in[size_t(M::IrBmsCommFault)] == 0);
 
         if (m_bmsCanConnected != bmsCanOk || m_mpptConnected != mpptOk || m_mqttConnected != mqttOk
             || m_sdCardStatus != sdStat || m_sdCsvCount != sdCsv || m_sdOfflineQueueCount != sdOff
+            || m_d3BootId != d3Boot || m_d3Flags != d3Flg || m_sdQueueFull != qFull
+            || m_sdQueueHighWater != qHighWater || m_d3EvtAcked != d3Ack || m_d3EvtPending != d3Pend
+            || m_d3EvtDropped != d3Drop || m_d3CsvEvtCount != d3CsvEvt
+            || m_d3TelPending != d3TelPend || m_d3TelAcked != d3TelAck || m_d3DropCycles != d3Drops
             || m_dataFresh != fresh) {
             m_bmsCanConnected = bmsCanOk;
             m_mpptConnected = mpptOk;
@@ -1236,6 +1362,17 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
             m_sdCardStatus = sdStat;
             m_sdCsvCount = sdCsv;
             m_sdOfflineQueueCount = sdOff;
+            m_d3BootId = d3Boot;
+            m_d3Flags = d3Flg;
+            m_sdQueueFull = qFull;
+            m_sdQueueHighWater = qHighWater;
+            m_d3EvtAcked = d3Ack;
+            m_d3EvtPending = d3Pend;
+            m_d3EvtDropped = d3Drop;
+            m_d3CsvEvtCount = d3CsvEvt;
+            m_d3TelPending = d3TelPend;
+            m_d3TelAcked = d3TelAck;
+            m_d3DropCycles = d3Drops;
             m_dataFresh = fresh;
             emit protocolDetailChanged();
         }
@@ -1344,6 +1481,26 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
         alarms << tr("Thẻ nhớ VCU: Lỗi thẻ MicroSD");
     else if (m_sdCardStatus == 0)
         alarms << tr("Thẻ nhớ VCU: Chưa gắn thẻ MicroSD");
+    if (m_sdQueueFull)
+        alarms << tr("Thẻ nhớ VCU: Bộ đệm đồng bộ 4G đã đầy (32.768 bản ghi)");
+    else if (m_sdQueueHighWater)
+        alarms << tr("Thẻ nhớ VCU: Bộ đệm đồng bộ 4G sắp đầy (≥ 80%)");
+
+    // Cảnh báo bộ sạc năng lượng mặt trời MPPT
+    if (mpptFault == 1 || mpptLink == 2) {
+        alarms << tr("Sạc MPPT: Mất kết nối bộ sạc mặt trời");
+    } else if (mpptOnline && (mpptFlags & 0x002F) != 0) {
+        if (mpptFlags & (1 << 0))
+            alarms << tr("Sạc MPPT: Quá nhiệt bộ sạc (%1 °C)").arg(mpptTempC);
+        if (mpptFlags & (1 << 1))
+            alarms << tr("Sạc MPPT: Nhiệt độ cảm biến pin cao");
+        if (mpptFlags & (1 << 2))
+            alarms << tr("Sạc MPPT: Quá dòng ngõ ra tải DC");
+        if (mpptFlags & (1 << 3))
+            alarms << tr("Sạc MPPT: Quá áp tấm pin mặt trời PV (%1 V)").arg(mpptPvV, 0, 'f', 1);
+        if (mpptFlags & (1 << 5))
+            alarms << tr("Sạc MPPT: Điện áp ngõ sạc quá cao (%1 V)").arg(mpptChgV, 0, 'f', 1);
+    }
 
     setAlarms(alarms);
 }
@@ -1389,6 +1546,41 @@ QString TelemetryModel::tripStateText() const
     case 2: return tr("ĐANG ĐI");
     case 3: return tr("TẠM DỪNG");
     default: return tr("CHỜ CHẠY");
+    }
+}
+
+QString TelemetryModel::mpptModeText() const
+{
+    if (m_mpptLinkState == 2 || m_mpptFaultCode == 1)
+        return tr("Mất kết nối");
+    if (m_mpptLinkState == 0)
+        return tr("Đang dò");
+    if ((m_mpptStatusFlags & 0x002F) != 0 || m_mpptFaultCode == 2)
+        return tr("Lỗi bảo vệ");
+    if (m_mpptStatusFlags & (1 << 9))
+        return tr("Dò MPPT");
+    if (m_mpptStatusFlags & (1 << 6))
+        return tr("Sạc nhanh");
+    if (m_mpptStatusFlags & (1 << 7))
+        return tr("Sạc cân bằng");
+    if (m_mpptStatusFlags & (1 << 8))
+        return tr("Sạc thả nổi");
+    if (m_mpptPowerW >= 20)
+        return tr("Đang sạc");
+    if (m_mpptStatusFlags & (1 << 4))
+        return tr("Áp PV thấp");
+    return tr("Chờ nắng");
+}
+
+QString TelemetryModel::mpptBatteryTypeText() const
+{
+    switch (m_mpptBatteryType) {
+    case 0:  return tr("Ắc quy chì (Lead-acid)");
+    case 1:  return tr("Ắc quy GEL");
+    case 2:  return tr("Pin LiFePO4");
+    case 3:  return tr("Pin Li-ion Ternary");
+    case 4:  return tr("Tùy chỉnh");
+    default: return tr("Mã %1").arg(m_mpptBatteryType);
     }
 }
 
@@ -1478,29 +1670,33 @@ void TelemetryModel::trackEvents(const CentralBoardSample &sample)
         QString detail;
         switch (addresses[i]) {
         case M::IrEventPower:
-            detail = tr("Công suất → %1").arg(value ? tr("ON") : tr("OFF"));
+            detail = tr("Nguồn chính: %1").arg(value ? tr("Đã đóng") : tr("Đã ngắt"));
             break;
         case M::IrEventGear:
-            detail = tr("Cần số → %1").arg(value == 1 ? QStringLiteral("D")
-                                        : value == 2 ? QStringLiteral("R")
-                                                     : QStringLiteral("N"));
+            detail = tr("Cần số: %1").arg(value == 1 ? tr("Tiến (D)")
+                                        : value == 2 ? tr("Lùi (R)")
+                                                     : tr("Số N"));
             break;
         case M::IrEventSuddenAccel:
-            detail = tr("Tăng tốc đột ngột → %1").arg(value);
+            detail = tr("Tăng ga nhanh (+%1 RPM)").arg(value);
             break;
         case M::IrEventMotor:
-            detail = tr("Động cơ → %1").arg(value ? tr("Bật") : tr("Tắt"));
+            detail = tr("Động cơ: %1").arg(value ? tr("Mở khóa") : tr("Đã khóa"));
             break;
         case M::IrEventGps:
-            detail = tr("GPS → %1").arg(value == 3 ? tr("Fix hợp lệ")
-                                        : value == 2 ? tr("Có thời gian")
-                                        : value == 1 ? tr("Có dữ liệu")
-                                                     : tr("Lỗi"));
+            detail = tr("GPS: %1").arg(value == 3 ? tr("Đã định vị")
+                                     : (value == 2 || value == 1) ? tr("Đang dò")
+                                                                  : tr("Mất sóng"));
             break;
         case M::IrEventVcu: {
-            static const char *names[] = { "INIT", "CAN", "PHYSICAL", "CHARGE", "ERROR" };
-            detail = tr("VCU → %1").arg(value <= 4 ? QString::fromLatin1(names[value])
-                                                   : QString::number(value));
+            switch (value) {
+            case 0: detail = tr("Hệ thống: Chế độ chờ"); break;
+            case 1: detail = tr("Hệ thống: Điều khiển số"); break;
+            case 2: detail = tr("Hệ thống: Sẵn sàng lái"); break;
+            case 3: detail = tr("Hệ thống: Đang sạc pin"); break;
+            case 4: detail = tr("Hệ thống: Ngắt bảo vệ"); break;
+            default: detail = tr("Hệ thống: Mã %1").arg(value); break;
+            }
             break;
         }
         default:
@@ -1537,25 +1733,74 @@ void TelemetryModel::trimHistory()
         m_history.removeLast();
 }
 
+namespace {
+
+QString migrateLegacyEventText(const QString &t)
+{
+    if (t == QStringLiteral("VCU → INIT") || t == QStringLiteral("VCU - INIT"))
+        return QStringLiteral("Hệ thống: Chế độ chờ");
+    if (t == QStringLiteral("VCU → CAN") || t == QStringLiteral("VCU - CAN"))
+        return QStringLiteral("Hệ thống: Điều khiển số");
+    if (t == QStringLiteral("VCU → PHYSICAL") || t == QStringLiteral("VCU - PHYSICAL"))
+        return QStringLiteral("Hệ thống: Sẵn sàng lái");
+    if (t == QStringLiteral("VCU → CHARGE") || t == QStringLiteral("VCU - CHARGE"))
+        return QStringLiteral("Hệ thống: Đang sạc pin");
+    if (t == QStringLiteral("VCU → ERROR") || t == QStringLiteral("VCU - ERROR"))
+        return QStringLiteral("Hệ thống: Ngắt bảo vệ");
+    if (t == QStringLiteral("Công suất → ON"))
+        return QStringLiteral("Nguồn chính: Đã đóng");
+    if (t == QStringLiteral("Công suất → OFF"))
+        return QStringLiteral("Nguồn chính: Đã ngắt");
+    if (t == QStringLiteral("Cần số → D"))
+        return QStringLiteral("Cần số: Tiến (D)");
+    if (t == QStringLiteral("Cần số → R"))
+        return QStringLiteral("Cần số: Lùi (R)");
+    if (t == QStringLiteral("Cần số → N"))
+        return QStringLiteral("Cần số: Số N");
+    if (t == QStringLiteral("Động cơ → Bật"))
+        return QStringLiteral("Động cơ: Mở khóa");
+    if (t == QStringLiteral("Động cơ → Tắt"))
+        return QStringLiteral("Động cơ: Đã khóa");
+    if (t == QStringLiteral("GPS → Fix hợp lệ"))
+        return QStringLiteral("GPS: Đã định vị");
+    if (t == QStringLiteral("GPS → Có thời gian") || t == QStringLiteral("GPS → Có dữ liệu"))
+        return QStringLiteral("GPS: Đang dò");
+    if (t == QStringLiteral("GPS → Lỗi"))
+        return QStringLiteral("GPS: Mất sóng");
+    const QString accelPrefix = QStringLiteral("Tăng tốc đột ngột → ");
+    if (t.startsWith(accelPrefix))
+        return QStringLiteral("Tăng ga nhanh (+%1 RPM)").arg(t.mid(accelPrefix.size()));
+    return t;
+}
+
+} // namespace
+
 void TelemetryModel::loadHistory()
 {
     QFile file(historyPath());
     if (!file.open(QIODevice::ReadOnly))
         return;
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    file.close();
     if (!doc.isArray())
         return;
     m_history.clear();
+    bool migrated = false;
     for (const QJsonValue &value : doc.array()) {
         const QJsonObject obj = value.toObject();
         HistoryItem item;
         item.when = QDateTime::fromString(obj.value(QStringLiteral("when")).toString(), Qt::ISODate);
         item.kind = obj.value(QStringLiteral("kind")).toString();
-        item.text = obj.value(QStringLiteral("text")).toString();
+        const QString rawText = obj.value(QStringLiteral("text")).toString();
+        item.text = migrateLegacyEventText(rawText);
+        if (item.text != rawText)
+            migrated = true;
         if (item.when.isValid() && !item.text.isEmpty())
             m_history.append(item);
     }
     trimHistory();
+    if (migrated)
+        saveHistory();
 }
 
 void TelemetryModel::saveHistory() const

@@ -54,6 +54,8 @@ Item {
 
     function alarmLevel(text) {
         const t = (text || "").toLowerCase()
+        if (t.includes("đã đầy"))
+            return "err"
         if (t.includes("thẻ nhớ") || t.includes("microsd"))
             return "warn"
         if (t.includes("mất") || t.includes("nguy") || t.includes("nghiêm trọng")
@@ -96,11 +98,13 @@ Item {
         if ((t.includes("can") && t.includes("bms")) || (t.includes("bms") && t.includes("truyền thông")))
             return qsTr("Kiểm tra dây BMS tại chân H1/L1 trên header, đầu nối BMS và nguồn nuôi BMS")
         if (t.includes("mppt") || t.includes("solar") || t.includes("mặt trời"))
-            return qsTr("Kiểm tra dây sạc MPPT tại chân A2/B2 trên header và nguồn tấm pin mặt trời")
+            return qsTr("Kiểm tra dây kết nối bộ sạc MPPT, nguồn cấp bộ sạc và điện áp tấm pin mặt trời")
         if (t.includes("bms") || t.includes("cell") || t.includes("mos") || t.includes("pack"))
             return qsTr("Mở trang Năng lượng xem áp cell (ΔV), nhiệt MOS và kiểm tra dây BMS (H1/L1)")
         if (t.includes("imd") || t.includes("cách điện"))
             return qsTr("Ngắt khóa Nấc 2, kiểm tra rò điện trở cách điện cáp HV+/HV− với vỏ/mát")
+        if (t.includes("bộ đệm đồng bộ 4g"))
+            return qsTr("Kiểm tra SIM, gói cước hoặc ăng-ten 4G trên VCU để đồng bộ dữ liệu tồn đọng về máy chủ (file CSV trên thẻ SD vẫn đang ghi)")
         if (t.includes("thẻ nhớ") || t.includes("microsd"))
             return qsTr("Kiểm tra khe cắm thẻ MicroSD trên mạch VCU, cắm chặt lại thẻ (định dạng FAT32)")
         if (t.includes("gps"))
@@ -861,7 +865,9 @@ Item {
             HealthRow {
                 label: qsTr("Cách điện IMD (+/−)")
                 value: Telemetry.imdFault ? qsTr("LỖI RÒ ĐIỆN")
-                                          : (Telemetry.imdPosRisoKohm + " / " + Telemetry.imdNegRisoKohm + " kΩ")
+                                          : ((Telemetry.imdPosRisoKohm >= 65535 ? "> 50 MΩ" : (Telemetry.imdPosRisoKohm + " kΩ"))
+                                             + " / "
+                                             + (Telemetry.imdNegRisoKohm >= 65535 ? "> 50 MΩ" : (Telemetry.imdNegRisoKohm + " kΩ")))
                 statusLevel: Telemetry.imdFault ? "err" : "ok"
             }
 
@@ -917,9 +923,13 @@ Item {
             }
 
             HealthRow {
-                label: qsTr("Màn hình (A1/B1) · MPPT (A2/B2)")
-                value: (Telemetry.displayConnected ? "OK" : "MẤT") + " · " + (Telemetry.mpptConnected ? "OK" : "LỖI")
-                statusLevel: !Telemetry.displayConnected ? "err" : (!Telemetry.mpptConnected ? "warn" : "ok")
+                label: qsTr("Màn hình (A1/B1) · Sạc MPPT")
+                value: (Telemetry.displayConnected ? "OK" : "MẤT") + " · "
+                       + (Telemetry.mpptLinkState === 1
+                          ? (Telemetry.mpptPowerW >= 20 ? (Telemetry.mpptPowerW + "W") : "OK")
+                          : (Telemetry.mpptLinkState === 0 ? qsTr("CHỜ") : qsTr("LỖI")))
+                statusLevel: !Telemetry.displayConnected || Telemetry.mpptFaultCode === 2 ? "err"
+                           : (!Telemetry.mpptConnected ? "warn" : "ok")
             }
 
             HealthRow {
@@ -1001,13 +1011,19 @@ Item {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 105
                 iconName: "clock"
-                iconTint: Theme.cyan
+                iconTint: Telemetry.sdQueueFull ? Theme.danger
+                        : (Telemetry.sdQueueHighWater ? Theme.warning : Theme.cyan)
                 labelText: qsTr("NHẬT KÝ & SD")
                 valueText: qsTr("%1 bản ghi").arg(Telemetry.historyCount)
                 valueColor: Theme.cardValue
                 subText: root.sdStatusShort()
-                         + (Telemetry.sdOfflineQueueCount > 0
-                            ? qsTr(" · %1 chờ bù").arg(Telemetry.sdOfflineQueueCount) : "")
+                         + ((Telemetry.sdOfflineQueueCount > 0 || Telemetry.d3TelPending > 0)
+                            ? qsTr(" · %1 SK/%2 gói bù")
+                              .arg(Telemetry.sdOfflineQueueCount)
+                              .arg(Telemetry.d3TelPending)
+                            : "")
+                subColor: Telemetry.sdQueueFull ? Theme.danger
+                        : (Telemetry.sdQueueHighWater ? Theme.warning : Theme.cardLabel)
                 onActivated: root.activeTab = 1
             }
         }

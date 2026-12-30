@@ -27,6 +27,13 @@ Item {
     property bool shorePowerValid: false
     property real solarPowerKw: 0
     property bool solarPowerValid: false
+    property bool mpptOnline: false
+    property bool mpptFault: false
+    property string mpptModeText: ""
+    property real mpptPvVoltage: 0
+    property real mpptChargeCurrent: 0
+    property int mpptPowerW: 0
+    property int mpptTempC: 0
     property real batteryPowerKw: 0
     property real batterySoc: 0
 
@@ -47,6 +54,7 @@ Item {
 
     property real phase: 0
     signal batteryTapped()
+    signal mpptTapped()
 
     readonly property color ivory: "#F1EEE6"
     readonly property color subtle: "#9FB3C2"
@@ -54,7 +62,8 @@ Item {
     readonly property color driveColor: Theme.cyan
     readonly property color chargeColor: Theme.green
 
-    readonly property bool anyFlow: driveActive || shoreActive || solarActive || regenActive
+    readonly property bool busEnergized: contactorOn || driverVoltage > 20.0 || driveActive || regenActive
+    readonly property bool anyFlow: busEnergized || shoreActive || solarActive
     readonly property bool discharging: !batteryCharging && Telemetry.batteryCurrent > 0.5
 
     readonly property color socColor: batterySoc < 10 ? Theme.danger
@@ -249,6 +258,8 @@ Item {
             y: nameLbl.y + nameLbl.height + 2
             width: dev.width - 6
             horizontalAlignment: Text.AlignHCenter
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 10
             elide: Text.ElideRight
             visible: dev.valueText.length > 0
             height: visible ? implicitHeight : 0
@@ -265,6 +276,8 @@ Item {
             y: valueLbl.y + valueLbl.height + 1
             width: dev.width - 6
             horizontalAlignment: Text.AlignHCenter
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 9
             elide: Text.ElideRight
             visible: dev.subText.length > 0
             height: visible ? implicitHeight : 0
@@ -329,9 +342,13 @@ Item {
             Chip {
                 tone: root.imdFault ? Theme.danger : Theme.green
                 text: root.imdFault ? qsTr("IMD LỖI")
-                      : ((root.imdPosKohm > 0 || root.imdNegKohm > 0)
-                         ? qsTr("IMD OK · %1 kΩ").arg(Math.min(root.imdPosKohm, root.imdNegKohm))
-                         : qsTr("IMD OK"))
+                      : ((root.imdPosKohm >= 65535 && root.imdNegKohm >= 65535)
+                         ? qsTr("IMD OK · > 50 MΩ")
+                         : ((root.imdPosKohm > 0 || root.imdNegKohm > 0)
+                            ? (Math.min(root.imdPosKohm, root.imdNegKohm) >= 1000
+                               ? qsTr("IMD OK · %1 MΩ").arg((Math.min(root.imdPosKohm, root.imdNegKohm) / 1000.0).toFixed(1))
+                               : qsTr("IMD OK · %1 kΩ").arg(Math.min(root.imdPosKohm, root.imdNegKohm)))
+                            : qsTr("IMD OK")))
             }
         }
     }
@@ -348,21 +365,21 @@ Item {
         anchors.topMargin: 60
         anchors.bottomMargin: 6
 
-        readonly property real gapMin: 44
-        readonly property real batHalf: 98
-        readonly property real srcHalf: Math.min(width * 0.18, width * 0.34 - batHalf - gapMin)
-        readonly property real driveHalf: Math.min(width * 0.145 - 6, width * 0.355 - batHalf - gapMin)
+        readonly property real gapMin: 36
+        readonly property real batHalf: 92
+        readonly property real srcHalf: Math.min(width * 0.155, 106)
+        readonly property real driveHalf: Math.min(width * 0.155, 108)
 
-        readonly property real artW: 146
+        readonly property real artW: 138
         readonly property real artH: 70
         readonly property real artDepth: 1
 
-        readonly property real axisY: height * 0.42
+        readonly property real axisY: height * 0.37
         readonly property real srcSpread: height * 0.22
         readonly property real iconCy: 32
 
-        readonly property real srcCx: width * 0.17
-        readonly property real batCx: width * 0.50
+        readonly property real srcCx: width * 0.165
+        readonly property real batCx: width * 0.49
         readonly property real driveCx: width * 0.855
 
         onWidthChanged: wires.requestPaint()
@@ -472,7 +489,7 @@ Item {
                 const inSolarY = faceTop + faceH * 0.68
                 const outY = faceTop + faceH * 0.5
                 const srcRight = shoreCluster.x + shoreCluster.width
-                const elbowL = (srcRight + artL) / 2
+                const elbowL = Math.min(battery.x - 12, (srcRight + artL) / 2 - 4)
                 const srcState = function(active) {
                     return root.unknownCharge ? "unknown" : (active ? "active" : "idle")
                 }
@@ -499,19 +516,22 @@ Item {
                            { x: artL - pad, y: inSolarY }],
                      srcState(root.solarActive), root.chargeColor)
 
-                // Động lực: cạnh phải pin → bộ điều khiển → động cơ (ngược lại khi tái sinh)
+                // Động lực:
+                // - Pin → Bộ điều khiển: luôn sáng/chảy khi contactor đóng hoặc BĐK có áp (kể cả chưa kéo ga)
+                // - Bộ điều khiển → Động cơ: chỉ sáng/chảy khi đang kéo ga chạy hoặc tái sinh
                 const dy = driveCluster.y + driveCtrl.iconCenterY
-                const driveState = (root.driveActive || root.regenActive) ? "active" : "idle"
+                const busState = root.busEnergized ? "active" : "idle"
+                const motorState = (root.driveActive || root.regenActive) ? "active" : "idle"
                 const p1 = [{ x: artR + pad, y: outY },
                             { x: driveCluster.x + driveCtrl.x + driveCtrl.iconLeft - pad, y: dy }]
                 const p2 = [{ x: driveCluster.x + driveCtrl.x + driveCtrl.iconRight + pad, y: dy },
                             { x: driveCluster.x + driveMotor.x + driveMotor.iconLeft - pad, y: dy }]
                 if (root.regenActive) {
-                    link(ctx, p2.slice().reverse(), driveState, root.driveColor)
-                    link(ctx, p1.slice().reverse(), driveState, root.driveColor)
+                    link(ctx, p2.slice().reverse(), motorState, root.driveColor)
+                    link(ctx, p1.slice().reverse(), busState, root.driveColor)
                 } else {
-                    link(ctx, p1, driveState, root.driveColor)
-                    link(ctx, p2, driveState, root.driveColor)
+                    link(ctx, p1, busState, root.driveColor)
+                    link(ctx, p2, motorState, root.driveColor)
                 }
             }
         }
@@ -550,7 +570,7 @@ Item {
             }
         }
 
-        // ── Cụm Năng lượng mặt trời ───────────────────────────────────────
+        // ── Cụm Năng lượng mặt trời (Chạm để mở chi tiết MPPT) ────────────
         Item {
             id: solarCluster
             z: 2
@@ -562,11 +582,14 @@ Item {
 
             Device {
                 id: solarMain
-                width: parent.width * 0.55
+                width: parent.width * 0.52
                 iconSize: 64
                 iconName: "pv"
-                label: qsTr("Tấm pin mặt trời")
-                active: root.solarActive
+                label: qsTr("Pin mặt trời")
+                valueText: root.mpptOnline
+                           ? qsTr("PV %1 V").arg(root.mpptPvVoltage.toFixed(1))
+                           : ""
+                active: root.solarActive || (root.mpptOnline && root.mpptPvVoltage > 5.0)
                 accent: root.chargeColor
             }
             Device {
@@ -575,12 +598,31 @@ Item {
                 width: parent.width - solarMain.width
                 iconSize: 46
                 iconName: "mppt"
-                label: qsTr("MPPT")
-                valueText: (root.solarPowerValid && root.solarPowerKw > 0.05)
-                           ? (root.solarPowerKw.toFixed(1) + " kW")
-                           : qsTr("Chờ kết nối")
-                active: root.solarActive
-                accent: root.chargeColor
+                label: qsTr("MPPT ▸")
+                valueText: root.mpptFault
+                           ? qsTr("Lỗi bảo vệ")
+                           : (!root.mpptOnline
+                              ? qsTr("Chờ kết nối")
+                              : (root.mpptPowerW >= 20
+                                 ? (root.mpptPowerW >= 1000
+                                    ? (root.solarPowerKw.toFixed(2) + " kW")
+                                    : (root.mpptPowerW + " W"))
+                                 : root.mpptModeText))
+                subText: root.mpptOnline
+                         ? (root.mpptPowerW >= 20
+                            ? (root.mpptChargeCurrent.toFixed(1) + " A · " + root.mpptTempC + "°C")
+                            : (root.mpptTempC + " °C"))
+                         : ""
+                subColor: root.solarActive ? Theme.green : root.subtle
+                active: root.solarActive || root.mpptOnline
+                accent: root.mpptFault ? Theme.danger
+                      : (root.solarActive ? root.chargeColor : Theme.cyan)
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -6
+                onClicked: root.mpptTapped()
             }
         }
 
@@ -766,7 +808,7 @@ Item {
             }
         }
 
-        // ── Cụm Động lực ──────────────────────────────────────────────────
+        // ── Cụm Động lực (giữ nguyên vị trí gốc, cân đối với khối Pin đã dịch phải) ──
         Item {
             id: driveCluster
             z: 2
@@ -774,11 +816,18 @@ Item {
             height: Math.max(driveCtrl.height, driveMotor.height)
             x: stage.driveCx - width / 2
             y: stage.axisY - stage.iconCy
+            onXChanged: wires.requestPaint()
             onYChanged: wires.requestPaint()
 
             Device {
                 id: driveCtrl
-                width: parent.width * 0.5
+                width: Math.max(92, parent.width * 0.5)
+                x: {
+                    const artR = stage.batCx + stage.artW / 2
+                    const motorIconL = driveCluster.x + driveMotor.x + (driveMotor.width - driveMotor.iconSize) / 2
+                    const midX = (artR + motorIconL) / 2
+                    return midX - driveCluster.x - width / 2
+                }
                 iconSize: 46
                 iconName: "controller"
                 label: qsTr("Bộ điều khiển")
@@ -787,13 +836,13 @@ Item {
                          ? (Math.abs(root.driverCurrent).toFixed(1) + " A · ĐÓNG")
                          : qsTr("Contactor NGẮT")
                 subColor: root.contactorOn ? Theme.green : root.subtle
-                active: root.driveActive || root.regenActive || root.contactorOn
+                active: root.busEnergized
                 accent: root.driveColor
             }
             Device {
                 id: driveMotor
-                x: driveCtrl.width
-                width: parent.width - driveCtrl.width
+                x: parent.width - width
+                width: Math.max(92, parent.width * 0.46)
                 iconSize: 64
                 iconName: "motor"
                 label: qsTr("Động cơ")
