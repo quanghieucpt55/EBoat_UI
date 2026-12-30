@@ -223,8 +223,9 @@ Item {
                         HmiIcon {
                             name: "battery"
                             tint: batteryCard.socLevelColor
-                            width: 18
-                            height: 18
+                            active: true
+                            width: 20
+                            height: 20
                             anchors.verticalCenter: parent.verticalCenter
                         }
 
@@ -358,8 +359,9 @@ Item {
                         HmiIcon {
                             name: "range"
                             tint: Theme.cyan
-                            width: 15
-                            height: 15
+                            active: true
+                            width: 17
+                            height: 17
                             anchors.verticalCenter: parent.verticalCenter
                         }
 
@@ -407,8 +409,9 @@ Item {
                         HmiIcon {
                             name: "bolt"
                             tint: Theme.cyan
-                            width: 15
-                            height: 15
+                            active: true
+                            width: 17
+                            height: 17
                             anchors.verticalCenter: parent.verticalCenter
                         }
 

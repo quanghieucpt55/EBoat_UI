@@ -198,19 +198,19 @@ Item {
             z: 6
 
             Rectangle {
-                visible: root.liveMode === "driving" && root.runtimeText.length > 0
+                visible: (root.liveMode === "driving" || root.liveMode === "charging") && root.runtimeText.length > 0
                 height: 28
                 radius: 14
                 width: runTxt.implicitWidth + 20
                 color: Qt.rgba(0.027, 0.078, 0.122, 0.85)
                 border.width: 1
-                border.color: Theme.alpha(Theme.cyan, 0.60)
+                border.color: Theme.alpha(root.liveMode === "charging" ? Theme.green : Theme.cyan, 0.65)
 
                 Text {
                     id: runTxt
                     anchors.centerIn: parent
                     text: root.runtimeText
-                    color: Theme.cyan
+                    color: root.liveMode === "charging" ? Theme.green : Theme.cyan
                     font.family: Theme.fontFamily
                     font.pixelSize: 11
                     font.bold: true

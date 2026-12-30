@@ -24,14 +24,16 @@ Row {
 
     // ── Icon with optional cross overlay ─────────────────────────────────
     Item {
-        width:  19
-        height: 19
+        width:  21
+        height: 21
         anchors.verticalCenter: parent.verticalCenter
 
         HmiIcon {
             id: iconItem
             name:        root.iconName
             tint:        root.tone
+            active:      !root.isLost
+            strokeWidth: 1.65
             signalLevel: root.signalLevel
             anchors.fill: parent
 

@@ -23,6 +23,13 @@ class QModbusRtuSerialClient;
 namespace CentralBoardMap {
 constexpr int IrSignalQuality    = 0;    // % sóng SIM
 constexpr int IrBmsStatus        = 1;    // 0 ok, 1 cảnh báo, 2 lỗi nghiêm trọng
+constexpr int IrPackTempMask     = 2;    // bit0..4 = cảm biến T1..T5 tồn tại
+constexpr int IrPackTemp1        = 3;    // s16 °C (0x7FFF = không có)
+constexpr int IrPackTemp2        = 4;    // s16 °C
+constexpr int IrPackTemp3        = 5;    // s16 °C
+constexpr int IrPackTemp4        = 6;    // s16 °C
+constexpr int IrPackTemp5        = 7;    // s16 °C (T5/MOS)
+constexpr int IrPackCycleCount   = 8;    // u16 số chu kỳ sạc-xả (Cyc)
 constexpr int IrSolarFault       = 10;   // 0=OK, 1=Mất kết nối RS485 MPPT (A2/B2), 2=Lỗi bảo vệ MPPT
 constexpr int IrMpptLinkState    = 11;   // 0=Đang dò, 1=ONLINE, 2=Mất kết nối (Timeout)
 constexpr int IrMpptStatusFlags  = 12;   // Raw bitmap 40004 (b0..5 lỗi/PV thấp, b6..9 chế độ sạc, b15 Standby)
@@ -42,6 +49,9 @@ constexpr int IrMpptSetDischgV   = 25;   // V x10
 constexpr int IrMpptSetCurrLim   = 26;   // A x10
 constexpr int IrMpptSlaveDcInfo  = 27;   // (slave_id << 8) | dc_output_state
 constexpr int IrMpptAgeMs        = 28;   // ms, 0xFFFF = chưa từng nhận
+constexpr int IrPackCapRemainDAh = 29;   // Ah x10 (dung lượng còn lại từ BMS CAN 0x18F128F4)
+constexpr int IrPackCapFullDAh   = 30;   // Ah x10 (dung lượng đầy thực tế của pack từ BMS CAN)
+constexpr int IrPackSoh          = 31;   // % SOH từ BMS CAN 0x18F428F4
 constexpr int IrPackVoltage      = 32;   // V x10
 constexpr int IrPackCurrent      = 33;   // A x10, int16, dấu theo BMS JK
 constexpr int IrPackSoc          = 34;   // %

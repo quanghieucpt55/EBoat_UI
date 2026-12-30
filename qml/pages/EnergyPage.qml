@@ -14,8 +14,8 @@ Item {
     property bool mpptOverlayOpen: false
 
     readonly property int pad: 10
-    readonly property int stripHeight: 84
-    readonly property int stripGap: 8
+    readonly property int stripHeight: 92
+    readonly property int stripGap: 10
     readonly property int stripY: height - pad - stripHeight
 
     readonly property bool isCharging:    Telemetry.batteryCurrent < -0.5
@@ -25,8 +25,8 @@ Item {
                                         && Telemetry.motorPowerKw >= 0.1
                                         && !(Telemetry.regenSupported && Telemetry.regenActive)
 
-    readonly property bool shoreActive: Telemetry.shoreChargePowerValid
-                                        && Telemetry.shoreChargePowerKw > 0.1
+    readonly property bool shoreActive: (Telemetry.shoreChargePowerValid && Telemetry.shoreChargePowerKw >= 0.03)
+                                        || (Telemetry.chargePlugConnected && root.isCharging)
 
     readonly property bool solarActive: Telemetry.solarPowerValid
                                         && (Telemetry.mpptPowerW >= 20
@@ -111,6 +111,8 @@ Item {
         mosBalanceOn:    Telemetry.mosBalanceOn
         cellCount:       Telemetry.cellCount
         cellDeltaMv:     Telemetry.cellDeltaMv
+        batteryCapFullAh:   Telemetry.batteryCapFullAh
+        batteryCapRemainAh: Telemetry.batteryCapRemainAh
         runtimeText:     Telemetry.energyRuntimeText
         imdPosKohm:      Telemetry.imdPosRisoKohm
         imdNegKohm:      Telemetry.imdNegRisoKohm
@@ -233,7 +235,7 @@ Item {
             Column {
                 anchors.fill: parent
                 anchors.margins: 16
-                spacing: 12
+                spacing: 10
 
                 Item {
                     width: parent.width
@@ -322,6 +324,165 @@ Item {
                     }
                 }
 
+                // Dải chi tiết kỹ thuật BMS: nhiệt độ 4 vùng cell T1–T4 + dung lượng Ah / SOH / Chu kỳ (Cyc)
+                Rectangle {
+                    width: parent.width
+                    height: 38
+                    radius: 8
+                    color: "#07141F"
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.cyan, 0.22)
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+
+                        HmiIcon {
+                            name: "thermometer"
+                            tint: Theme.cyan
+                            active: true
+                            width: 16
+                            height: 16
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Repeater {
+                            model: Telemetry.cellZoneTemps
+
+                            delegate: Row {
+                                id: tzItem
+                                required property int index
+                                required property var modelData
+                                readonly property int tempVal: Number(modelData)
+                                readonly property bool valid: tempVal > -100 && tempVal < 200
+                                spacing: 3
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                Text {
+                                    text: "T" + (tzItem.index + 1)
+                                    color: Theme.cardLabel
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Text {
+                                    text: tzItem.valid ? (tzItem.tempVal + "°") : "—"
+                                    color: !tzItem.valid ? Theme.cardLabel
+                                           : (tzItem.tempVal >= 55 ? Theme.danger
+                                              : (tzItem.tempVal >= 45 ? Theme.warning : Theme.green))
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 1; height: 14; color: Theme.alpha(Theme.cardLabel, 0.28)
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Row {
+                            spacing: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            Text {
+                                text: "MOS"
+                                color: Theme.cardLabel
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                text: Telemetry.mosTemperatureC.toFixed(0) + "°"
+                                color: Telemetry.mosTemperatureC >= 70 ? Theme.danger
+                                       : (Telemetry.mosTemperatureC >= 55 ? Theme.warning : Theme.cardValue)
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 12
+                                font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10
+
+                        Row {
+                            spacing: 4
+                            visible: Telemetry.batteryCapFullAh >= 5.0
+                            anchors.verticalCenter: parent.verticalCenter
+                            Text {
+                                text: qsTr("DUNG LƯỢNG")
+                                color: Theme.cardLabel
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 9
+                                font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                text: Telemetry.batteryCapRemainAh.toFixed(1) + "/" + Math.round(Telemetry.batteryCapFullAh) + " Ah"
+                                color: Theme.cyan
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 12
+                                font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+
+                        Row {
+                            spacing: 4
+                            visible: Telemetry.batterySoh > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            Text {
+                                text: "SOH"
+                                color: Theme.cardLabel
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 9
+                                font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                text: Telemetry.batterySoh + "%"
+                                color: Theme.green
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 12
+                                font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+
+                        Row {
+                            spacing: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            Text {
+                                text: qsTr("CHU KỲ")
+                                color: Theme.cardLabel
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 9
+                                font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                text: String(Telemetry.batteryCycleCount)
+                                color: Theme.cardValue
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 12
+                                font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                    }
+                }
+
                 Text {
                     width: parent.width
                     visible: Telemetry.cellCount <= 0
@@ -334,7 +495,7 @@ Item {
 
                 Flickable {
                     width: parent.width
-                    height: Math.max(80, parent.height - 32 - 48 - 24)
+                    height: Math.max(80, parent.height - 32 - 48 - 38 - 30)
                     contentHeight: cellGrid.implicitHeight
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds

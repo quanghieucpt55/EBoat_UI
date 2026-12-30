@@ -63,6 +63,7 @@ qt_add_qml_module(appEBoatHMI
         qml/components/EnergyStrip.qml
         qml/components/EntertainmentIcon.qml
         qml/components/HmiIcon.qml
+        qml/components/SolarIcons.js
         qml/components/LoadingSpinner.qml
         qml/components/HoldToUnlockArea.qml
         qml/components/MapPlaceholder.qml
@@ -117,6 +118,12 @@ qt_add_qml_module(appEBoatHMI
         assets/icons/energy_battery.svg
         assets/icons/energy_controller.svg
         assets/icons/energy_motor.svg
+        assets/icons/energy3d/shore.png
+        assets/icons/energy3d/charger.png
+        assets/icons/energy3d/pv.png
+        assets/icons/energy3d/mppt.png
+        assets/icons/energy3d/controller.png
+        assets/icons/energy3d/motor.png
     SOURCES
         appmode.h
         appmode.cpp

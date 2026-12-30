@@ -119,25 +119,52 @@ QString historyPath()
     return QCoreApplication::applicationDirPath() + QStringLiteral("/eboathmi_history.json");
 }
 
-// Ước tính thời gian chạy còn lại (đang xả) hoặc thời gian sạc đầy (đang nạp) theo công suất pin hiện tại.
-QString formatEnergyRuntime(double packCapacityKwh, double soc, double batteryCurrent, double batteryPowerKw)
+// Ước tính thời gian chạy còn lại (đang xả) hoặc thời gian sạc đầy (đang nạp).
+// Ưu tiên tính trực tiếp bằng dung lượng Ah thực từ BMS CAN (0x18F128F4); fallback theo kWh danh định.
+QString formatEnergyRuntime(double packCapacityKwh, double soc, double batteryCurrent, double batteryPowerKw,
+                            double capFullAh = 0.0, double capRemainAh = 0.0)
 {
     const double absKw = std::abs(batteryPowerKw);
-    if (absKw < 0.08)
-        return QString();
+    const double absA = std::abs(batteryCurrent);
+    const bool hasBmsAh = capFullAh >= 5.0;
 
-    if (batteryCurrent < -0.5) {
-        const double remainKwh = packCapacityKwh * std::clamp(100.0 - soc, 0.0, 100.0) / 100.0;
-        const double hours = remainKwh / absKw;
-        if (hours > 0.01 && hours <= 24.0) {
+    if (batteryCurrent < -0.25) {
+        if (soc >= 99.5 || (hasBmsAh && capRemainAh >= capFullAh - 0.2))
+            return QCoreApplication::translate("TelemetryModel", "Pin đã đầy");
+
+        double hours = 0.0;
+        if (hasBmsAh) {
+            const double remainAh = (capRemainAh > 0.0 && capRemainAh <= capFullAh)
+                                    ? (capFullAh - capRemainAh)
+                                    : (capFullAh * std::clamp(100.0 - soc, 0.0, 100.0) / 100.0);
+            hours = remainAh / absA;
+        } else if (absKw >= 0.03) {
+            const double remainKwh = packCapacityKwh * std::clamp(100.0 - soc, 0.0, 100.0) / 100.0;
+            hours = remainKwh / absKw;
+        }
+
+        if (hours > 0.01 && hours <= 240.0) {
             const int mins = int(std::round(hours * 60.0));
+            if (hours >= 48.0)
+                return QCoreApplication::translate("TelemetryModel", "Đầy ~%1g").arg(int(std::round(hours)));
             if (mins >= 60)
                 return QCoreApplication::translate("TelemetryModel", "Đầy ~%1g %2p").arg(mins / 60).arg(mins % 60);
             return QCoreApplication::translate("TelemetryModel", "Đầy ~%1 phút").arg(std::max(1, mins));
         }
+        if (hours > 240.0)
+            return QCoreApplication::translate("TelemetryModel", "Đầy >240g");
     } else if (batteryCurrent > 0.5) {
-        const double usableKwh = packCapacityKwh * std::clamp(soc, 0.0, 100.0) / 100.0;
-        const double hours = usableKwh / absKw;
+        double hours = 0.0;
+        if (hasBmsAh) {
+            const double availAh = (capRemainAh > 0.0 && capRemainAh <= capFullAh)
+                                   ? capRemainAh
+                                   : (capFullAh * std::clamp(soc, 0.0, 100.0) / 100.0);
+            hours = availAh / absA;
+        } else if (absKw >= 0.08) {
+            const double usableKwh = packCapacityKwh * std::clamp(soc, 0.0, 100.0) / 100.0;
+            hours = usableKwh / absKw;
+        }
+
         if (hours > 0.01 && hours <= 48.0) {
             const int mins = int(std::round(hours * 60.0));
             if (mins >= 60)
@@ -789,8 +816,8 @@ bool TelemetryModel::startBoardLink()
     config.slaveId = ini.value(QStringLiteral("slaveId"), config.slaveId).toInt();
     config.pollIntervalMs = ini.value(QStringLiteral("pollIntervalMs"), config.pollIntervalMs).toInt();
     config.responseTimeoutMs = ini.value(QStringLiteral("responseTimeoutMs"), config.responseTimeoutMs).toInt();
-    // JK BMS reports charging current as positive; the HMI wants discharge positive.
-    m_packCurrentChargePositive = ini.value(QStringLiteral("packCurrentChargePositive"), true).toBool();
+    // BMS PKG/Jikong (0x02F4) sau khi giải mã trên VCU: âm = đang sạc, dương = đang xả (khớp quy ước HMI).
+    m_packCurrentChargePositive = ini.value(QStringLiteral("packCurrentChargePositive"), false).toBool();
     m_packCapacityKwh = ini.value(QStringLiteral("packCapacityKwh"), m_packCapacityKwh).toDouble();
     m_speedScale = std::max(1.0, ini.value(QStringLiteral("speedScale"), m_speedScale).toDouble());
     ini.endGroup();
@@ -1164,19 +1191,30 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
     const double effectiveDriveKw = motorValid ? std::max(0.0, motorKw) : std::max(0.0, packKw);
     const double effectiveSolarKw = mpptOnline ? liveSolarKw
                                                : ((!coil[size_t(M::CoilChargePlug)] && packKw < -0.05) ? std::abs(packKw) : 0.0);
-    const double effectiveShoreKw = (coil[size_t(M::CoilChargePlug)] && packKw < -0.05) ? std::abs(packKw) : 0.0;
+    const bool shoreCharging = coil[size_t(M::CoilChargePlug)] && (current < -0.2 || packKw < -0.02);
+    const double effectiveShoreKw = shoreCharging ? std::abs(packKw) : 0.0;
+    assignValue(this, m_shoreChargePowerValid, shoreCharging, &TelemetryModel::shoreChargePowerValidChanged);
+    assignRoundedValue(this, m_shoreChargePowerKw, effectiveShoreKw, 2, &TelemetryModel::shoreChargePowerKwChanged);
     accumulateEcoEnergy(dtBoard, effectiveDriveKw, effectiveSolarKw, effectiveShoreKw);
 
-    const double rangeKm = std::clamp(m_packCapacityKwh * soc / 100.0
-                                          / std::max(0.05, m_consumptionKwhPerKm),
-                                      0.0, 199.0);
+    const double capRemainAh = in[size_t(M::IrPackCapRemainDAh)] / 10.0;
+    const double capFullAh = in[size_t(M::IrPackCapFullDAh)] / 10.0;
+    const int packSoh = int(in[size_t(M::IrPackSoh)]);
+    const double nominalV = (voltage > 20.0) ? voltage : 76.8;
+    const double effectivePackKwh = (capFullAh >= 5.0)
+                                    ? (capFullAh * nominalV / 1000.0)
+                                    : m_packCapacityKwh;
+    const double usableKwh = (capFullAh >= 5.0 && capRemainAh > 0.0)
+                             ? (std::min(capRemainAh, capFullAh) * nominalV / 1000.0)
+                             : (effectivePackKwh * soc / 100.0);
+    const double rangeKm = std::clamp(usableKwh / std::max(0.05, m_consumptionKwhPerKm), 0.0, 199.0);
 
     QString chargeSource = QStringLiteral("none");
-    if (coil[size_t(M::CoilChargePlug)] && packKw < -0.05)
+    if (shoreCharging)
         chargeSource = QStringLiteral("shore");
     else if (mpptActivelyCharging)
         chargeSource = QStringLiteral("solar");
-    else if (packKw < -0.05)
+    else if (current < -0.5 || packKw < -0.05)
         chargeSource = QStringLiteral("unknown");
 
     const int signalPercent = in[size_t(M::IrSignalQuality)];
@@ -1306,14 +1344,32 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
         const bool mosDchg = coil[size_t(M::CoilMosDischarge)];
         const bool mosBal = coil[size_t(M::CoilMosBalance)];
         const bool chgPlug = coil[size_t(M::CoilChargePlug)];
+        const int packCycles = int(in[size_t(M::IrPackCycleCount)]);
+        const quint16 tMask = in[size_t(M::IrPackTempMask)];
+        std::array<int, 4> zoneTemps{{-999, -999, -999, -999}};
+        for (int zi = 0; zi < 4; ++zi) {
+            const quint16 rawT = in[size_t(M::IrPackTemp1 + zi)];
+            if (((tMask >> zi) & 0x01u) && rawT != 0x7FFFu)
+                zoneTemps[size_t(zi)] = int(qint16(rawT));
+        }
+
         if (m_cellTemperatureC != cellTemp || m_mosTemperatureC != mosTemp || m_mosChargeOn != mosChg
-            || m_mosDischargeOn != mosDchg || m_mosBalanceOn != mosBal || m_chargePlugConnected != chgPlug) {
+            || m_mosDischargeOn != mosDchg || m_mosBalanceOn != mosBal || m_chargePlugConnected != chgPlug
+            || !qFuzzyCompare(m_batteryCapFullAh + 1.0, capFullAh + 1.0)
+            || !qFuzzyCompare(m_batteryCapRemainAh + 1.0, capRemainAh + 1.0)
+            || m_batterySoh != packSoh || m_batteryCycleCount != packCycles
+            || m_cellZoneTemps != zoneTemps) {
             m_cellTemperatureC = cellTemp;
             m_mosTemperatureC = mosTemp;
             m_mosChargeOn = mosChg;
             m_mosDischargeOn = mosDchg;
             m_mosBalanceOn = mosBal;
             m_chargePlugConnected = chgPlug;
+            m_batteryCapFullAh = capFullAh;
+            m_batteryCapRemainAh = capRemainAh;
+            m_batterySoh = packSoh;
+            m_batteryCycleCount = packCycles;
+            m_cellZoneTemps = zoneTemps;
             emit bmsDetailChanged();
         }
 
@@ -1327,7 +1383,8 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
             emit driverDetailChanged();
         }
 
-        assignValue(this, m_energyRuntimeText, formatEnergyRuntime(m_packCapacityKwh, soc, current, packKw),
+        assignValue(this, m_energyRuntimeText,
+                    formatEnergyRuntime(effectivePackKwh, soc, current, packKw, capFullAh, capRemainAh),
                     &TelemetryModel::runtimeEstimateChanged);
 
         const bool bmsCanOk = (in[size_t(M::IrBmsCommFault)] == 0) && (voltage > 5.0 || m_cellCount > 0 || soc > 0.0);
@@ -1503,6 +1560,15 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
     }
 
     setAlarms(alarms);
+}
+
+QVariantList TelemetryModel::cellZoneTemps() const
+{
+    QVariantList out;
+    out.reserve(4);
+    for (int t : m_cellZoneTemps)
+        out.append(t);
+    return out;
 }
 
 QVariantList TelemetryModel::cellVoltagesMv() const

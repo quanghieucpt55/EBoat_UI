@@ -47,6 +47,8 @@ Item {
     property bool mosBalanceOn: false
     property int cellCount: 0
     property int cellDeltaMv: 0
+    property real batteryCapFullAh: 0
+    property real batteryCapRemainAh: 0
     property string runtimeText: ""
     property int imdPosKohm: 0
     property int imdNegKohm: 0
@@ -62,7 +64,8 @@ Item {
     readonly property color driveColor: Theme.cyan
     readonly property color chargeColor: Theme.green
 
-    readonly property bool busEnergized: contactorOn || driverVoltage > 20.0 || driveActive || regenActive
+    // Chỉ truyền dòng năng lượng Pin → BĐK khi Contactor chính đã ĐÓNG (Khóa Nấc 2) hoặc động cơ đang chạy/tái sinh
+    readonly property bool busEnergized: contactorOn || driveActive || regenActive
     readonly property bool anyFlow: busEnergized || shoreActive || solarActive
     readonly property bool discharging: !batteryCharging && Telemetry.batteryCurrent > 0.5
 
@@ -196,11 +199,12 @@ Item {
         }
     }
 
-    // Một thiết bị: hình vector trực tiếp trên nền, tên + thông số bên dưới
+    // Một thiết bị: hình 3D Isometric nền trong suốt + vòng phát sáng trạng thái + nhãn bên dưới
     component Device: Item {
         id: dev
         property string iconName: ""
-        property real iconSize: 64
+        property real iconSize: 60
+        property real iconOffsetY: 0
         property string label: ""
         property string valueText: ""
         property string subText: ""
@@ -212,80 +216,87 @@ Item {
         readonly property real iconLeft: (width - iconSize) / 2
         readonly property real iconRight: (width + iconSize) / 2
 
-        height: subLbl.y + subLbl.height
+        height: labelCol.y + labelCol.implicitHeight
 
-        // Vòng sáng nền khi thiết bị đang hoạt động
+        // Quầng sáng mềm 2 lớp phía sau thiết bị khi đang hoạt động
         Rectangle {
             visible: dev.active
             x: (dev.width - width) / 2
             y: dev.iconCenterY - height / 2
-            width: dev.iconSize * 1.15
+            width: dev.iconSize * 1.24
             height: width
             radius: width / 2
-            color: Theme.alpha(dev.accent, 0.12)
+            color: Theme.alpha(dev.accent, 0.06)
+        }
+        Rectangle {
+            visible: dev.active
+            x: (dev.width - width) / 2
+            y: dev.iconCenterY - height / 2
+            width: dev.iconSize * 0.88
+            height: width
+            radius: width / 2
+            color: Theme.alpha(dev.accent, 0.10)
         }
 
         EnergyFlowIcon {
             x: dev.iconLeft
-            y: dev.iconCenterY - dev.iconSize / 2
+            y: dev.iconCenterY - dev.iconSize / 2 + dev.iconOffsetY
             width: dev.iconSize
             height: dev.iconSize
             name: dev.iconName
+            active: dev.active
             tint: dev.active ? dev.accent : root.idleArt
             fillAlpha: dev.active ? 0.18 : 0.10
         }
 
-        Text {
-            id: nameLbl
-            x: 3
-            y: 70
-            width: dev.width - 6
-            horizontalAlignment: Text.AlignHCenter
-            text: dev.label
-            color: root.ivory
-            font.family: Theme.fontFamily
-            font.pixelSize: 13
-            font.weight: Font.DemiBold
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-            lineHeight: 0.95
-        }
+        Column {
+            id: labelCol
+            x: 2
+            y: 66
+            width: dev.width - 4
+            spacing: 2
 
-        Text {
-            id: valueLbl
-            x: 3
-            y: nameLbl.y + nameLbl.height + 2
-            width: dev.width - 6
-            horizontalAlignment: Text.AlignHCenter
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: 10
-            elide: Text.ElideRight
-            visible: dev.valueText.length > 0
-            height: visible ? implicitHeight : 0
-            text: dev.valueText
-            color: dev.active ? dev.accent : root.subtle
-            font.family: Theme.fontFamily
-            font.pixelSize: 14
-            font.bold: true
-        }
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: dev.label
+                color: root.ivory
+                font.family: Theme.fontFamily
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                lineHeight: 0.96
+            }
 
-        Text {
-            id: subLbl
-            x: 3
-            y: valueLbl.y + valueLbl.height + 1
-            width: dev.width - 6
-            horizontalAlignment: Text.AlignHCenter
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: 9
-            elide: Text.ElideRight
-            visible: dev.subText.length > 0
-            height: visible ? implicitHeight : 0
-            text: dev.subText
-            color: dev.subColor
-            font.family: Theme.fontFamily
-            font.pixelSize: 11
-            font.bold: true
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 10
+                elide: Text.ElideRight
+                visible: dev.valueText.length > 0
+                text: dev.valueText
+                color: dev.active ? dev.accent : root.subtle
+                font.family: Theme.fontFamily
+                font.pixelSize: 13
+                font.bold: true
+            }
+
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 9
+                elide: Text.ElideRight
+                visible: dev.subText.length > 0
+                text: dev.subText
+                color: dev.subColor
+                font.family: Theme.fontFamily
+                font.pixelSize: 11
+                font.bold: true
+            }
         }
     }
 
@@ -353,7 +364,7 @@ Item {
         }
     }
 
-    // ── Vùng sơ đồ ────────────────────────────────────────────────────────
+    // ── Vùng sơ đồ (lưới 5 cột đối xứng gương + trục dọc căn giữa thẻ) ────
     Item {
         id: stage
         anchors.left: parent.left
@@ -362,25 +373,34 @@ Item {
         anchors.bottom: parent.bottom
         anchors.leftMargin: 4
         anchors.rightMargin: 4
-        anchors.topMargin: 60
-        anchors.bottomMargin: 6
+        anchors.topMargin: 58
+        anchors.bottomMargin: 8
 
-        readonly property real gapMin: 36
         readonly property real batHalf: 92
-        readonly property real srcHalf: Math.min(width * 0.155, 106)
-        readonly property real driveHalf: Math.min(width * 0.155, 108)
+        readonly property real artW: 136
+        readonly property real artH: 68
+        readonly property real artDepth: 2
 
-        readonly property real artW: 138
-        readonly property real artH: 70
-        readonly property real artDepth: 1
-
-        readonly property real axisY: height * 0.37
-        readonly property real srcSpread: height * 0.22
+        // Trục giữa căn thoáng đều trên/dưới
+        readonly property real axisY: height * 0.44
+        readonly property real srcSpread: height * 0.255
         readonly property real iconCy: 32
 
-        readonly property real srcCx: width * 0.165
-        readonly property real batCx: width * 0.49
-        readonly property real driveCx: width * 0.855
+        // Tận dụng trọn chiều ngang (lề ngoài đối xứng 0.088 ↔ 0.912), Pin đúng tâm 0.495
+        // giúp cả 2 bên khối Pin (dây MPPT bên trái & Bộ điều khiển bên phải) đều thoáng rộng >35 px
+        readonly property real col1Cx: width * 0.088
+        readonly property real col2Cx: width * 0.232
+        readonly property real batCx:  width * 0.495
+        readonly property real col5Cx: width * 0.912
+        readonly property real col4Cx: {
+            const artR = batCx + artW / 2
+            const motorIconL = col5Cx - 60 / 2
+            return (artR + motorIconL) / 2
+        }
+
+        readonly property real srcW: Math.max(94, width * 0.140)
+        readonly property real subW: Math.max(88, width * 0.128)
+        readonly property real driveW: Math.max(96, width * 0.142)
 
         onWidthChanged: wires.requestPaint()
         onHeightChanged: wires.requestPaint()
@@ -429,8 +449,22 @@ Item {
             function tracePath(ctx, body) {
                 ctx.beginPath()
                 ctx.moveTo(body[0].x, body[0].y)
-                for (let i = 1; i < body.length; i++)
-                    ctx.lineTo(body[i].x, body[i].y)
+                const rMax = 10
+                for (let i = 1; i < body.length - 1; i++) {
+                    const prev = body[i - 1], cur = body[i], next = body[i + 1]
+                    const v1x = prev.x - cur.x, v1y = prev.y - cur.y
+                    const v2x = next.x - cur.x, v2y = next.y - cur.y
+                    const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y)
+                    const r = Math.min(rMax, l1 * 0.4, l2 * 0.4)
+                    if (r > 1) {
+                        ctx.lineTo(cur.x + (v1x / l1) * r, cur.y + (v1y / l1) * r)
+                        ctx.quadraticCurveTo(cur.x, cur.y, cur.x + (v2x / l2) * r, cur.y + (v2y / l2) * r)
+                    } else {
+                        ctx.lineTo(cur.x, cur.y)
+                    }
+                }
+                const last = body[body.length - 1]
+                ctx.lineTo(last.x, last.y)
             }
 
             // state: "active" | "idle" | "unknown"
@@ -488,29 +522,30 @@ Item {
                 const inShoreY = faceTop + faceH * 0.32
                 const inSolarY = faceTop + faceH * 0.68
                 const outY = faceTop + faceH * 0.5
-                const srcRight = shoreCluster.x + shoreCluster.width
-                const elbowL = Math.min(battery.x - 12, (srcRight + artL) / 2 - 4)
+                const subIconR = shoreSub.x + shoreSub.iconRight
+                // Đặt trục đứng gom nhánh gần phía Bộ sạc/MPPT hơn (28% khoảng hở) để cách hẳn dải MOS dưới Pin
+                const elbowL = subIconR + (artL - subIconR) * 0.28
                 const srcState = function(active) {
                     return root.unknownCharge ? "unknown" : (active ? "active" : "idle")
                 }
 
                 // Sạc ngoài: nguồn → bộ sạc → cạnh trái pin
-                const sy = shoreCluster.y + shoreMain.iconCenterY
-                link(ctx, [{ x: shoreCluster.x + shoreMain.x + shoreMain.iconRight + pad, y: sy },
-                           { x: shoreCluster.x + shoreSub.x + shoreSub.iconLeft - pad, y: sy }],
+                const sy = shoreMain.y + shoreMain.iconCenterY
+                link(ctx, [{ x: shoreMain.x + shoreMain.iconRight + pad, y: sy },
+                           { x: shoreSub.x + shoreSub.iconLeft - pad, y: sy }],
                      srcState(root.shoreActive), root.chargeColor)
-                link(ctx, [{ x: shoreCluster.x + shoreSub.x + shoreSub.iconRight + pad, y: sy },
+                link(ctx, [{ x: shoreSub.x + shoreSub.iconRight + pad, y: sy },
                            { x: elbowL, y: sy },
                            { x: elbowL, y: inShoreY },
                            { x: artL - pad, y: inShoreY }],
                      srcState(root.shoreActive), root.chargeColor)
 
                 // Năng lượng mặt trời: tấm PV → MPPT → cạnh trái pin
-                const ly = solarCluster.y + solarMain.iconCenterY
-                link(ctx, [{ x: solarCluster.x + solarMain.x + solarMain.iconRight + pad, y: ly },
-                           { x: solarCluster.x + solarSub.x + solarSub.iconLeft - pad, y: ly }],
+                const ly = solarMain.y + solarMain.iconCenterY
+                link(ctx, [{ x: solarMain.x + solarMain.iconRight + pad, y: ly },
+                           { x: solarSub.x + solarSub.iconLeft - pad, y: ly }],
                      srcState(root.solarActive), root.chargeColor)
-                link(ctx, [{ x: solarCluster.x + solarSub.x + solarSub.iconRight + pad, y: ly },
+                link(ctx, [{ x: solarSub.x + solarSub.iconRight + pad, y: ly },
                            { x: elbowL, y: ly },
                            { x: elbowL, y: inSolarY },
                            { x: artL - pad, y: inSolarY }],
@@ -519,13 +554,13 @@ Item {
                 // Động lực:
                 // - Pin → Bộ điều khiển: luôn sáng/chảy khi contactor đóng hoặc BĐK có áp (kể cả chưa kéo ga)
                 // - Bộ điều khiển → Động cơ: chỉ sáng/chảy khi đang kéo ga chạy hoặc tái sinh
-                const dy = driveCluster.y + driveCtrl.iconCenterY
+                const dy = driveCtrl.y + driveCtrl.iconCenterY
                 const busState = root.busEnergized ? "active" : "idle"
                 const motorState = (root.driveActive || root.regenActive) ? "active" : "idle"
                 const p1 = [{ x: artR + pad, y: outY },
-                            { x: driveCluster.x + driveCtrl.x + driveCtrl.iconLeft - pad, y: dy }]
-                const p2 = [{ x: driveCluster.x + driveCtrl.x + driveCtrl.iconRight + pad, y: dy },
-                            { x: driveCluster.x + driveMotor.x + driveMotor.iconLeft - pad, y: dy }]
+                            { x: driveCtrl.x + driveCtrl.iconLeft - pad, y: dy }]
+                const p2 = [{ x: driveCtrl.x + driveCtrl.iconRight + pad, y: dy },
+                            { x: driveMotor.x + driveMotor.iconLeft - pad, y: dy }]
                 if (root.regenActive) {
                     link(ctx, p2.slice().reverse(), motorState, root.driveColor)
                     link(ctx, p1.slice().reverse(), busState, root.driveColor)
@@ -536,94 +571,95 @@ Item {
             }
         }
 
-        // ── Cụm Sạc ngoài ─────────────────────────────────────────────────
-        Item {
-            id: shoreCluster
+        // ── Nhánh Sạc ngoài (Hàng trên - Trái) ────────────────────────────
+        Device {
+            id: shoreMain
             z: 2
-            width: stage.srcHalf * 2
-            height: Math.max(shoreMain.height, shoreSub.height)
-            x: stage.srcCx - width / 2
+            width: stage.srcW
+            x: stage.col1Cx - width / 2
             y: stage.axisY - stage.srcSpread - stage.iconCy
+            iconSize: 60
+            iconName: "shore"
+            label: qsTr("Nguồn sạc ngoài")
+            active: root.shoreActive || root.chargePlugConnected
+            accent: root.chargeColor
             onYChanged: wires.requestPaint()
-
-            Device {
-                id: shoreMain
-                width: parent.width * 0.55
-                iconSize: 64
-                iconName: "shore"
-                label: qsTr("Nguồn sạc ngoài")
-                active: root.shoreActive || root.chargePlugConnected
-                accent: root.chargeColor
-            }
-            Device {
-                id: shoreSub
-                x: shoreMain.width
-                width: parent.width - shoreMain.width
-                iconSize: 46
-                iconName: "charger"
-                label: qsTr("Bộ sạc")
-                valueText: (root.shorePowerValid && root.shorePowerKw > 0.05)
-                           ? (root.shorePowerKw.toFixed(1) + " kW")
-                           : (root.chargePlugConnected ? qsTr("Đã cắm sạc") : qsTr("Chưa cắm"))
-                active: root.shoreActive || root.chargePlugConnected
-                accent: root.chargeColor
-            }
         }
 
-        // ── Cụm Năng lượng mặt trời (Chạm để mở chi tiết MPPT) ────────────
-        Item {
-            id: solarCluster
+        Device {
+            id: shoreSub
             z: 2
-            width: stage.srcHalf * 2
-            height: Math.max(solarMain.height, solarSub.height)
-            x: stage.srcCx - width / 2
+            width: stage.subW
+            x: stage.col2Cx - width / 2
+            y: stage.axisY - stage.srcSpread - stage.iconCy
+            iconSize: 54
+            iconName: "charger"
+            label: qsTr("Bộ sạc")
+            valueText: (root.shorePowerValid && root.shorePowerKw >= 0.03)
+                       ? (root.shorePowerKw.toFixed(1) + " kW")
+                       : (root.chargePlugConnected ? qsTr("Đã cắm sạc") : qsTr("Chưa cắm"))
+            subText: (root.shorePowerValid && root.shorePowerKw >= 0.03)
+                     ? qsTr("Đang nạp")
+                     : ""
+            subColor: Theme.green
+            active: root.shoreActive || root.chargePlugConnected
+            accent: root.chargeColor
+        }
+
+        // ── Nhánh Năng lượng mặt trời (Hàng dưới - Trái, chạm để mở MPPT) ──
+        Device {
+            id: solarMain
+            z: 2
+            width: stage.srcW
+            x: stage.col1Cx - width / 2
             y: stage.axisY + stage.srcSpread - stage.iconCy
+            iconSize: 60
+            iconName: "pv"
+            label: qsTr("Pin mặt trời")
+            valueText: root.mpptOnline
+                       ? qsTr("PV %1 V").arg(root.mpptPvVoltage.toFixed(1))
+                       : ""
+            active: root.solarActive || (root.mpptOnline && root.mpptPvVoltage > 5.0)
+            accent: root.chargeColor
             onYChanged: wires.requestPaint()
+        }
 
-            Device {
-                id: solarMain
-                width: parent.width * 0.52
-                iconSize: 64
-                iconName: "pv"
-                label: qsTr("Pin mặt trời")
-                valueText: root.mpptOnline
-                           ? qsTr("PV %1 V").arg(root.mpptPvVoltage.toFixed(1))
-                           : ""
-                active: root.solarActive || (root.mpptOnline && root.mpptPvVoltage > 5.0)
-                accent: root.chargeColor
-            }
-            Device {
-                id: solarSub
-                x: solarMain.width
-                width: parent.width - solarMain.width
-                iconSize: 46
-                iconName: "mppt"
-                label: qsTr("MPPT ▸")
-                valueText: root.mpptFault
-                           ? qsTr("Lỗi bảo vệ")
-                           : (!root.mpptOnline
-                              ? qsTr("Chờ kết nối")
-                              : (root.mpptPowerW >= 20
-                                 ? (root.mpptPowerW >= 1000
-                                    ? (root.solarPowerKw.toFixed(2) + " kW")
-                                    : (root.mpptPowerW + " W"))
-                                 : root.mpptModeText))
-                subText: root.mpptOnline
-                         ? (root.mpptPowerW >= 20
-                            ? (root.mpptChargeCurrent.toFixed(1) + " A · " + root.mpptTempC + "°C")
-                            : (root.mpptTempC + " °C"))
-                         : ""
-                subColor: root.solarActive ? Theme.green : root.subtle
-                active: root.solarActive || root.mpptOnline
-                accent: root.mpptFault ? Theme.danger
-                      : (root.solarActive ? root.chargeColor : Theme.cyan)
-            }
+        Device {
+            id: solarSub
+            z: 2
+            width: stage.subW
+            x: stage.col2Cx - width / 2
+            y: stage.axisY + stage.srcSpread - stage.iconCy
+            iconSize: 54
+            iconName: "mppt"
+            label: qsTr("MPPT ▸")
+            valueText: root.mpptFault
+                       ? qsTr("Lỗi bảo vệ")
+                       : (!root.mpptOnline
+                          ? qsTr("Chờ kết nối")
+                          : (root.mpptPowerW >= 20
+                             ? (root.mpptPowerW >= 1000
+                                ? (root.solarPowerKw.toFixed(2) + " kW")
+                                : (root.mpptPowerW + " W"))
+                             : root.mpptModeText))
+            subText: root.mpptOnline
+                     ? (root.mpptPowerW >= 20
+                        ? (root.mpptChargeCurrent.toFixed(1) + " A · " + root.mpptTempC + "°C")
+                        : (root.mpptTempC + " °C"))
+                     : ""
+            subColor: root.solarActive ? Theme.green : root.subtle
+            active: root.solarActive || root.mpptOnline
+            accent: root.mpptFault ? Theme.danger
+                  : (root.solarActive ? root.chargeColor : Theme.cyan)
+        }
 
-            MouseArea {
-                anchors.fill: parent
-                anchors.margins: -6
-                onClicked: root.mpptTapped()
-            }
+        MouseArea {
+            z: 3
+            x: solarMain.x - 4
+            y: solarMain.y - 4
+            width: (solarSub.x + solarSub.width) - solarMain.x + 8
+            height: Math.max(solarMain.height, solarSub.height) + 8
+            onClicked: root.mpptTapped()
         }
 
         // ── Pin trung tâm ─────────────────────────────────────────────────
@@ -685,34 +721,108 @@ Item {
                     const ctx = getContext("2d")
                     ctx.reset()
                     const d = stage.artDepth
-                    const term = 9
-                    const bw = width - term - d - 1
-                    const bh = height - d - 1
-                    const outline = "#B8C8D3"
+                    const term = 10
+                    const bw = width - term - 3
+                    const bh = height - d - 4
+                    const x0 = 2
+                    const y0 = d + 1
 
-                    ctx.lineWidth = 2
-                    ctx.strokeStyle = outline
-                    ctx.fillStyle = "#0E2333"
-                    rr(ctx, 1, d, bw, bh, 9)
+                    // 1. Bóng đổ mềm phía dưới tạo chiều sâu 3D
+                    ctx.fillStyle = "rgba(2, 9, 15, 0.55)"
+                    rr(ctx, x0 + 3, y0 + 5, bw, bh, 11)
                     ctx.fill()
+
+                    // 2. Đầu cực dương kim loại phay xước bên phải
+                    const termGrad = ctx.createLinearGradient(0, y0 + bh * 0.28, 0, y0 + bh * 0.72)
+                    termGrad.addColorStop(0.0, "#DDEAF4")
+                    termGrad.addColorStop(0.45, "#8EA7BA")
+                    termGrad.addColorStop(1.0, "#3D5568")
+                    ctx.fillStyle = termGrad
+                    rr(ctx, x0 + bw - 2, y0 + bh * 0.28, term + 2, bh * 0.44, 3.5)
+                    ctx.fill()
+                    ctx.lineWidth = 1
+                    ctx.strokeStyle = "rgba(235, 248, 255, 0.55)"
                     ctx.stroke()
 
-                    ctx.fillStyle = "#0E2333"
-                    rr(ctx, bw + 1, d + bh * 0.3, term - 1, bh * 0.4, 3)
+                    // 3. Thân vỏ hợp kim nhôm phay trắng-bạc 3D (đồng bộ 6 icon 3D Isometric)
+                    const shellGrad = ctx.createLinearGradient(0, y0, 0, y0 + bh)
+                    shellGrad.addColorStop(0.0, "#DCEAF4")
+                    shellGrad.addColorStop(0.18, "#9EB4C5")
+                    shellGrad.addColorStop(0.55, "#4E687C")
+                    shellGrad.addColorStop(1.0, "#243A4B")
+                    ctx.fillStyle = shellGrad
+                    rr(ctx, x0, y0, bw, bh, 11)
                     ctx.fill()
+
+                    // Viền sáng cạnh trên (specular rim)
+                    ctx.lineWidth = 1.4
+                    ctx.strokeStyle = "rgba(232, 247, 255, 0.72)"
+                    rr(ctx, x0 + 0.5, y0 + 0.5, bw - 1, bh - 1, 10.5)
                     ctx.stroke()
 
+                    // 4. Khoang kính âm màu xanh navy sâu bên trong
+                    const pad = 5
+                    const winX = x0 + pad
+                    const winY = y0 + pad
+                    const winW = bw - pad * 2
+                    const winH = bh - pad * 2
+                    const winGrad = ctx.createLinearGradient(0, winY, 0, winY + winH)
+                    winGrad.addColorStop(0.0, "#06131E")
+                    winGrad.addColorStop(0.5, "#0B1E2E")
+                    winGrad.addColorStop(1.0, "#0E263A")
+                    ctx.fillStyle = winGrad
+                    rr(ctx, winX, winY, winW, winH, 7)
+                    ctx.fill()
+                    ctx.lineWidth = 1
+                    ctx.strokeStyle = "rgba(36, 199, 217, 0.25)"
+                    ctx.stroke()
+
+                    // 5. 8 thanh cell Lithium phát sáng động theo % SOC
                     const n = 8
-                    const inset = 8
-                    const gap = 4
-                    const segW = (bw - 2 * inset - (n - 1) * gap) / n
-                    const segH = bh - 2 * inset
-                    const filled = Math.round(soc / 100 * n)
+                    const inset = 5
+                    const gap = 3.5
+                    const segW = (winW - 2 * inset - (n - 1) * gap) / n
+                    const segH = winH - 2 * inset
+                    const exactFill = (soc / 100.0) * n
+                    const c = root.socColor
+
                     for (let i = 0; i < n; i++) {
-                        ctx.fillStyle = i < filled ? root.socColor : Theme.alpha(root.idleArt, 0.16)
-                        rr(ctx, 1 + inset + i * (segW + gap), d + inset, segW, segH, 2.5)
-                        ctx.fill()
+                        const sx = winX + inset + i * (segW + gap)
+                        const sy = winY + inset
+                        const frac = Math.max(0, Math.min(1, exactFill - i))
+
+                        if (frac > 0.08) {
+                            // Quầng phát sáng nhẹ quanh mỗi thanh cell sáng
+                            ctx.fillStyle = Qt.rgba(c.r, c.g, c.b, 0.22 * frac).toString()
+                            rr(ctx, sx - 1.2, sy - 1.2, segW + 2.4, segH + 2.4, 3.5)
+                            ctx.fill()
+
+                            // Gradient 3D cho thân cell (sáng lấp lánh trên → đậm dần dưới)
+                            const cellGrad = ctx.createLinearGradient(0, sy, 0, sy + segH)
+                            cellGrad.addColorStop(0.0, Qt.rgba(Math.min(1, c.r + 0.35), Math.min(1, c.g + 0.35), Math.min(1, c.b + 0.35), 0.98 * frac).toString())
+                            cellGrad.addColorStop(0.32, Qt.rgba(c.r, c.g, c.b, 0.95 * frac).toString())
+                            cellGrad.addColorStop(1.0, Qt.rgba(c.r * 0.58, c.g * 0.58, c.b * 0.58, 0.92 * frac).toString())
+                            ctx.fillStyle = cellGrad
+                            rr(ctx, sx, sy, segW, segH, 2.8)
+                            ctx.fill()
+                        } else {
+                            // Rãnh cell trống chìm trong kính
+                            ctx.fillStyle = "rgba(150, 185, 210, 0.12)"
+                            rr(ctx, sx, sy, segW, segH, 2.8)
+                            ctx.fill()
+                        }
                     }
+
+                    // 6. Lớp phản chiếu kính xéo tinh tế ở nửa trên khoang pin
+                    ctx.save()
+                    rr(ctx, winX + 1, winY + 1, winW - 2, winH - 2, 6)
+                    ctx.clip()
+                    const glassGrad = ctx.createLinearGradient(winX, winY, winX, winY + winH * 0.52)
+                    glassGrad.addColorStop(0.0, "rgba(255, 255, 255, 0.18)")
+                    glassGrad.addColorStop(1.0, "rgba(255, 255, 255, 0.0)")
+                    ctx.fillStyle = glassGrad
+                    ctx.fillRect(winX, winY, winW, winH * 0.52)
+                    ctx.restore()
                 }
             }
 
@@ -762,20 +872,89 @@ Item {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight
-                    text: root.unknownCharge ? qsTr("Chưa xác định nguồn nạp")
-                                             : qsTr("Công suất %1 kW").arg(Math.abs(root.batteryPowerKw).toFixed(1))
+                    text: root.unknownCharge
+                          ? qsTr("Chưa xác định nguồn nạp")
+                          : (root.batteryCapFullAh >= 5.0
+                             ? qsTr("Công suất %1 kW · %2/%3 Ah")
+                               .arg(Math.abs(root.batteryPowerKw).toFixed(1))
+                               .arg(Math.round(root.batteryCapRemainAh))
+                               .arg(Math.round(root.batteryCapFullAh))
+                             : qsTr("Công suất %1 kW").arg(Math.abs(root.batteryPowerKw).toFixed(1)))
                     color: root.subtle
                     font.family: Theme.fontFamily
                     font.pixelSize: 12
                 }
 
-                Row {
+                // Thanh trạng thái MOS gọn (gom chung 1 khung kính để thoáng đều cả trái lẫn phải)
+                Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 4
+                    height: 20
+                    radius: 10
+                    width: mosGroupRow.implicitWidth + 16
+                    color: "#07141F"
+                    border.width: 1
+                    border.color: Theme.alpha(Theme.cyan, 0.28)
 
-                    MosChip { text: qsTr("MOS NẠP"); on: root.mosChargeOn }
-                    MosChip { text: qsTr("MOS XẢ"); on: root.mosDischargeOn }
-                    MosChip { text: qsTr("CÂN BẰNG"); on: root.mosBalanceOn }
+                    Row {
+                        id: mosGroupRow
+                        anchors.centerIn: parent
+                        spacing: 7
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("MOS")
+                            color: Theme.alpha(root.subtle, 0.85)
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            font.bold: true
+                            font.letterSpacing: 0.5
+                        }
+
+                        Row {
+                            spacing: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            Rectangle {
+                                width: 6; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter
+                                color: root.mosChargeOn ? Theme.green : Theme.alpha(root.idleArt, 0.45)
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("NẠP")
+                                color: root.mosChargeOn ? Theme.cardValue : root.subtle
+                                font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                            }
+                        }
+
+                        Row {
+                            spacing: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            Rectangle {
+                                width: 6; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter
+                                color: root.mosDischargeOn ? Theme.green : Theme.alpha(root.idleArt, 0.45)
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("XẢ")
+                                color: root.mosDischargeOn ? Theme.cardValue : root.subtle
+                                font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                            }
+                        }
+
+                        Row {
+                            spacing: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            Rectangle {
+                                width: 6; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter
+                                color: root.mosBalanceOn ? Theme.green : Theme.alpha(root.idleArt, 0.45)
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("CÂN BẰNG")
+                                color: root.mosBalanceOn ? Theme.cardValue : root.subtle
+                                font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                            }
+                        }
+                    }
                 }
 
                 Rectangle {
@@ -808,49 +987,43 @@ Item {
             }
         }
 
-        // ── Cụm Động lực (giữ nguyên vị trí gốc, cân đối với khối Pin đã dịch phải) ──
-        Item {
-            id: driveCluster
+        // ── Nhánh Động lực (Cột 4 & Cột 5 đối xứng gương với Cột 1 & 2) ──
+        Device {
+            id: driveCtrl
             z: 2
-            width: stage.driveHalf * 2
-            height: Math.max(driveCtrl.height, driveMotor.height)
-            x: stage.driveCx - width / 2
+            width: stage.driveW
+            x: stage.col4Cx - width / 2
             y: stage.axisY - stage.iconCy
+            iconSize: 54
+            iconName: "controller"
+            label: qsTr("Bộ điều khiển")
+            valueText: root.driverVoltage.toFixed(1) + " V"
+            subText: root.contactorOn
+                     ? (Math.abs(root.driverCurrent).toFixed(1) + " A · ĐÓNG")
+                     : qsTr("Contactor NGẮT")
+            subColor: root.contactorOn ? Theme.green : root.subtle
+            active: root.busEnergized
+            accent: root.driveColor
             onXChanged: wires.requestPaint()
             onYChanged: wires.requestPaint()
+        }
 
-            Device {
-                id: driveCtrl
-                width: Math.max(92, parent.width * 0.5)
-                x: {
-                    const artR = stage.batCx + stage.artW / 2
-                    const motorIconL = driveCluster.x + driveMotor.x + (driveMotor.width - driveMotor.iconSize) / 2
-                    const midX = (artR + motorIconL) / 2
-                    return midX - driveCluster.x - width / 2
-                }
-                iconSize: 46
-                iconName: "controller"
-                label: qsTr("Bộ điều khiển")
-                valueText: root.driverVoltage.toFixed(1) + " V"
-                subText: root.contactorOn
-                         ? (Math.abs(root.driverCurrent).toFixed(1) + " A · ĐÓNG")
-                         : qsTr("Contactor NGẮT")
-                subColor: root.contactorOn ? Theme.green : root.subtle
-                active: root.busEnergized
-                accent: root.driveColor
-            }
-            Device {
-                id: driveMotor
-                x: parent.width - width
-                width: Math.max(92, parent.width * 0.46)
-                iconSize: 64
-                iconName: "motor"
-                label: qsTr("Động cơ")
-                valueText: (root.motorPowerValid ? root.motorPowerKw.toFixed(1) : "0.0") + " kW"
-                subText: Math.round(root.motorRpm) + " RPM"
-                active: root.driveActive || root.regenActive
-                accent: root.driveColor
-            }
+        Device {
+            id: driveMotor
+            z: 2
+            width: stage.driveW
+            x: stage.col5Cx - width / 2
+            y: stage.axisY - stage.iconCy
+            iconSize: 60
+            iconOffsetY: 2
+            iconName: "motor"
+            label: qsTr("Động cơ")
+            valueText: (root.motorPowerValid ? root.motorPowerKw.toFixed(1) : "0.0") + " kW"
+            subText: Math.round(root.motorRpm) + " RPM"
+            active: root.driveActive || root.regenActive
+            accent: root.driveColor
+            onXChanged: wires.requestPaint()
+            onYChanged: wires.requestPaint()
         }
     }
 }

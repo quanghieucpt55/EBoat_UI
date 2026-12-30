@@ -127,6 +127,11 @@ class TelemetryModel : public QObject
     Q_PROPERTY(bool mosDischargeOn READ mosDischargeOn NOTIFY bmsDetailChanged)
     Q_PROPERTY(bool mosBalanceOn READ mosBalanceOn NOTIFY bmsDetailChanged)
     Q_PROPERTY(bool chargePlugConnected READ chargePlugConnected NOTIFY bmsDetailChanged)
+    Q_PROPERTY(double batteryCapFullAh READ batteryCapFullAh NOTIFY bmsDetailChanged)
+    Q_PROPERTY(double batteryCapRemainAh READ batteryCapRemainAh NOTIFY bmsDetailChanged)
+    Q_PROPERTY(int batterySoh READ batterySoh NOTIFY bmsDetailChanged)
+    Q_PROPERTY(int batteryCycleCount READ batteryCycleCount NOTIFY bmsDetailChanged)
+    Q_PROPERTY(QVariantList cellZoneTemps READ cellZoneTemps NOTIFY bmsDetailChanged)
     Q_PROPERTY(int cellDeltaMv READ cellDeltaMv NOTIFY cellsChanged)
     Q_PROPERTY(double driverVoltage READ driverVoltage NOTIFY driverDetailChanged)
     Q_PROPERTY(double driverCurrent READ driverCurrent NOTIFY driverDetailChanged)
@@ -280,6 +285,11 @@ public:
     bool mosDischargeOn() const { return m_mosDischargeOn; }
     bool mosBalanceOn() const { return m_mosBalanceOn; }
     bool chargePlugConnected() const { return m_chargePlugConnected; }
+    double batteryCapFullAh() const { return m_batteryCapFullAh; }
+    double batteryCapRemainAh() const { return m_batteryCapRemainAh; }
+    int batterySoh() const { return m_batterySoh; }
+    int batteryCycleCount() const { return m_batteryCycleCount; }
+    QVariantList cellZoneTemps() const;
     int cellDeltaMv() const { return (m_cellCount > 0 && m_cellMaxMv >= m_cellMinMv) ? (m_cellMaxMv - m_cellMinMv) : 0; }
     double driverVoltage() const { return m_driverVoltage; }
     double driverCurrent() const { return m_driverCurrent; }
@@ -415,7 +425,7 @@ private:
 
     QTimer m_timer;
     CentralBoardLink *m_board = nullptr;
-    bool m_packCurrentChargePositive = true;
+    bool m_packCurrentChargePositive = false;
     double m_packCapacityKwh = 12.0;
     double m_speedScale = 10.0;
 
@@ -518,6 +528,11 @@ private:
     bool m_mosDischargeOn = false;
     bool m_mosBalanceOn = false;
     bool m_chargePlugConnected = false;
+    double m_batteryCapFullAh = 0.0;
+    double m_batteryCapRemainAh = 0.0;
+    int m_batterySoh = 0;
+    int m_batteryCycleCount = 0;
+    std::array<int, 4> m_cellZoneTemps{{-999, -999, -999, -999}};
     double m_driverVoltage = 0.0;
     double m_driverCurrent = 0.0;
     bool m_contactorOn = false;
