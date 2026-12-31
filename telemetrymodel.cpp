@@ -1111,9 +1111,13 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
     const double longitude = s32(M::IrGpsLonHi, M::IrGpsLonLo) / 1e7;
     const bool positionValid = gpsFix && (latitude != 0.0 || longitude != 0.0);
     const double speed = in[size_t(M::IrBoatSpeed)] / m_speedScale;
+    const int tripMotionPre = int(in[size_t(M::IrTripMotionState)]);
 
-    if (speed > 2.0 && motorValid && motorKw > 0.2) {
-        m_consumptionKwhPerKm = approach(m_consumptionKwhPerKm, std::max(0.05, motorKw / speed), 20.0, 0.3);
+    // Chỉ học định mức tiêu thụ kWh/km khi tàu thực sự di chuyển ổn định ngoài nước
+    // (tripMotion == 2 MOVING, GPS fix, tốc độ >= 4 km/h) để tránh nhiễu GPS drift lúc test trên bờ.
+    if (gpsFix && tripMotionPre == 2 && speed >= 4.0 && motorValid && motorKw >= 0.3) {
+        const double instKwhPerKm = std::clamp(motorKw / speed, 0.15, 0.90);
+        m_consumptionKwhPerKm = approach(m_consumptionKwhPerKm, instKwhPerKm, 60.0, 0.35);
         m_consumptionMeasured = true;
         emit ecoMetricsChanged();
     }
@@ -1200,14 +1204,18 @@ void TelemetryModel::applyBoardSample(const CentralBoardSample &sample)
     const double capRemainAh = in[size_t(M::IrPackCapRemainDAh)] / 10.0;
     const double capFullAh = in[size_t(M::IrPackCapFullDAh)] / 10.0;
     const int packSoh = int(in[size_t(M::IrPackSoh)]);
-    const double nominalV = (voltage > 20.0) ? voltage : 76.8;
+    // Dùng điện áp danh định ổn định theo số cell (24S LiFePO4 = 76.8V) thay vì áp tức thời đang dao động
+    // để Tầm xa giảm đều theo Ah/SOC, không bị sụt ảo theo áp bề mặt sau sạc hay sụt áp khi kéo ga.
+    const int nomCells = (m_cellCount >= 10) ? m_cellCount : 24;
+    const double cellNomV = (m_cellMaxMv > 3700) ? 3.7 : 3.2;
+    const double nominalV = nomCells * cellNomV;
     const double effectivePackKwh = (capFullAh >= 5.0)
                                     ? (capFullAh * nominalV / 1000.0)
                                     : m_packCapacityKwh;
     const double usableKwh = (capFullAh >= 5.0 && capRemainAh > 0.0)
                              ? (std::min(capRemainAh, capFullAh) * nominalV / 1000.0)
                              : (effectivePackKwh * soc / 100.0);
-    const double rangeKm = std::clamp(usableKwh / std::max(0.05, m_consumptionKwhPerKm), 0.0, 199.0);
+    const double rangeKm = std::clamp(usableKwh / std::max(0.15, m_consumptionKwhPerKm), 0.0, 199.0);
 
     QString chargeSource = QStringLiteral("none");
     if (shoreCharging)
@@ -1927,7 +1935,7 @@ void TelemetryModel::loadEcoMetrics()
     m_driveEnergyKwh = std::max(0.0, ini.value(QStringLiteral("driveKwh"), 0.0).toDouble());
     m_solarEnergyKwh = std::max(0.0, ini.value(QStringLiteral("solarKwh"), 0.0).toDouble());
     m_shoreEnergyKwh = std::max(0.0, ini.value(QStringLiteral("shoreKwh"), 0.0).toDouble());
-    m_consumptionKwhPerKm = std::clamp(ini.value(QStringLiteral("kwhPerKm"), 0.33).toDouble(), 0.08, 2.50);
+    m_consumptionKwhPerKm = std::clamp(ini.value(QStringLiteral("kwhPerKm"), 0.33).toDouble(), 0.15, 0.90);
     m_consumptionMeasured = ini.value(QStringLiteral("consumptionMeasured"), false).toBool();
     ini.endGroup();
 }

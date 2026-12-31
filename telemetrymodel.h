@@ -430,7 +430,7 @@ private:
     double m_speedScale = 10.0;
 
     double m_elapsedS = 0.0;
-    double m_consumptionKwhPerKm = 0.45;
+    double m_consumptionKwhPerKm = 0.33;
     bool m_consumptionMeasured = false;
 
     double m_speedKmh = 0.0;
