@@ -59,32 +59,44 @@ Item {
             return qsTr("Chờ kết nối VCU")
         if (Telemetry.sdCardStatus === 1) {
             if (Telemetry.sdOfflineQueueCount > 0 || Telemetry.d3TelPending > 0)
-                return qsTr("Chờ %1 SK · %2 gói").arg(Telemetry.sdOfflineQueueCount).arg(Telemetry.d3TelPending)
-            return qsTr("Ghi OK · %1 CSV").arg(Telemetry.sdCsvCount)
+                return qsTr("Chờ gửi %1 sự kiện · %2 điểm").arg(Telemetry.sdOfflineQueueCount).arg(Telemetry.d3TelPending)
+            return qsTr("Thẻ tốt · %1 dòng dữ liệu").arg(Telemetry.sdCsvCount)
         }
         if (Telemetry.sdCardStatus === 2)
             return qsTr("Lỗi thẻ MicroSD")
         return qsTr("Chưa gắn thẻ SD")
     }
 
-    function sdSyncDetailText() {
+    function sdSyncDetailLine1() {
         if (!Telemetry.boardOnline)
-            return qsTr("Chờ kết nối RS485 với mạch VCU...")
-        const sdBase = Telemetry.sdCardStatus === 1
-                     ? qsTr("SD OK (%1 CSV · %2 SK)").arg(Telemetry.sdCsvCount).arg(Telemetry.d3CsvEvtCount)
-                     : (Telemetry.sdCardStatus === 2 ? qsTr("Lỗi thẻ MicroSD") : qsTr("Chưa gắn thẻ SD"))
+            return qsTr("Chờ kết nối RS485 với mạch trung tâm VCU...")
+        const dropSuffix = (Telemetry.d3BootId > 0 || Telemetry.d3DropCycles > 0)
+                         ? qsTr(" · Mất 4G: %1 lần").arg(Telemetry.d3DropCycles)
+                         : ""
+        if (Telemetry.sdCardStatus === 1)
+            return qsTr("Thẻ SD tốt · Lưu %1 dòng dữ liệu, %2 sự kiện%3")
+                   .arg(Telemetry.sdCsvCount)
+                   .arg(Telemetry.d3CsvEvtCount)
+                   .arg(dropSuffix)
+        if (Telemetry.sdCardStatus === 2)
+            return qsTr("Lỗi thẻ nhớ MicroSD — kiểm tra khe thẻ trên mạch VCU")
+        return qsTr("Chưa gắn thẻ nhớ MicroSD trên mạch VCU")
+    }
+
+    function sdSyncDetailLine2() {
+        if (!Telemetry.boardOnline)
+            return ""
         if (Telemetry.d3BootId > 0 || Telemetry.d3EvtAcked > 0 || Telemetry.d3TelAcked > 0
                 || Telemetry.sdOfflineQueueCount > 0 || Telemetry.d3TelPending > 0 || Telemetry.d3DropCycles > 0) {
-            return sdBase
-                   + qsTr(" · Chờ %1 SK/%2 gói · Đã đồng bộ %3 SK/%4 gói · Rớt 4G: %5 (Phiên #%6)")
-                     .arg(Telemetry.sdOfflineQueueCount)
-                     .arg(Telemetry.d3TelPending)
-                     .arg(Telemetry.d3EvtAcked)
-                     .arg(Telemetry.d3TelAcked)
-                     .arg(Telemetry.d3DropCycles)
-                     .arg(Telemetry.d3BootId)
+            const syncedStr = Telemetry.d3TelAcked > 0
+                            ? qsTr("%1 sự kiện, %2 điểm").arg(Telemetry.d3EvtAcked).arg(Telemetry.d3TelAcked)
+                            : qsTr("%1 sự kiện").arg(Telemetry.d3EvtAcked)
+            return qsTr("Chờ gửi 4G: %1 sự kiện, %2 điểm · Đã đồng bộ: %3")
+                   .arg(Telemetry.sdOfflineQueueCount)
+                   .arg(Telemetry.d3TelPending)
+                   .arg(syncedStr)
         }
-        return sdBase + qsTr(" · Tự lưu đệm bền vững vùng lõm sóng")
+        return qsTr("Tự động lưu đệm bền vững vào thẻ nhớ khi đi vào vùng mất sóng 4G")
     }
 
     // ── Khung thẻ chuẩn CardFrame ──────────────────────────────────────────
@@ -116,6 +128,7 @@ Item {
         property string iconName: "can"
         property string busTitle: ""
         property string busDetail: ""
+        property string busSubDetail: ""
         property string statusText: ""
         property string level: "ok" // ok | warn | err
 
@@ -123,7 +136,7 @@ Item {
                                     : level === "warn" ? Theme.warning : Theme.green
 
         width: parent ? parent.width : 300
-        height: 54
+        height: busSubDetail.length > 0 ? 66 : 52
         radius: 8
         color: "#07141F"
         border.width: 1
@@ -179,6 +192,18 @@ Item {
                     color: Theme.cardLabel
                     font.family: Theme.fontFamily
                     font.pixelSize: 11
+                }
+
+                Text {
+                    visible: pcard.busSubDetail.length > 0
+                    width: parent.width
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 9
+                    elide: Text.ElideRight
+                    text: pcard.busSubDetail
+                    color: Theme.alpha(Theme.cyan, 0.85)
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
                 }
             }
 
@@ -859,8 +884,8 @@ Item {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     text: Telemetry.boardOnline && Telemetry.dataFresh
-                          ? qsTr("● DỮ LIỆU HIỆN THỜI (LIVE)")
-                          : qsTr("● DỮ LIỆU HẾT HẠN (STALE)")
+                          ? qsTr("● DỮ LIỆU TRỰC TIẾP")
+                          : qsTr("● MẤT CẬP NHẬT")
                     color: Telemetry.boardOnline && Telemetry.dataFresh ? Theme.green : Theme.warning
                     font.family: Theme.fontFamily
                     font.pixelSize: 10
@@ -873,7 +898,7 @@ Item {
                 busTitle: qsTr("Driver động cơ · Header H2 / L2")
                 busDetail: qsTr("SDJ-15KW · Cổng H2/L2 (khung 0x180/0x280 & liên động ga)")
                 statusText: !Telemetry.boardOnline ? qsTr("CHỜ VCU")
-                          : Telemetry.canConnected ? qsTr("LIVE") : qsTr("MẤT H2/L2")
+                          : Telemetry.canConnected ? qsTr("HOẠT ĐỘNG") : qsTr("MẤT H2/L2")
                 level: !Telemetry.boardOnline ? "warn" : (Telemetry.canConnected ? "ok" : "err")
             }
 
@@ -881,10 +906,10 @@ Item {
                 iconName: "battery"
                 busTitle: qsTr("Quản lý pin BMS · Header H1 / L1")
                 busDetail: Telemetry.cellCount > 0
-                           ? qsTr("PKGFD72200V1 · %1 cell · ΔV %2 mV").arg(Telemetry.cellCount).arg(Telemetry.cellDeltaMv)
-                           : qsTr("PKGFD72200V1 (72V–200Ah) · Cổng H1/L1 (SOC, cell, MOS)")
+                           ? qsTr("Cổng H1/L1 · %1 cell · Lệch áp %2 mV").arg(Telemetry.cellCount).arg(Telemetry.cellDeltaMv)
+                           : qsTr("Cổng H1/L1 · Đang chờ dữ liệu pin (SOC, cell, MOS)")
                 statusText: !Telemetry.boardOnline ? qsTr("CHỜ VCU")
-                          : Telemetry.bmsCanConnected ? qsTr("BMS OK") : qsTr("CHỜ BMS")
+                          : Telemetry.bmsCanConnected ? qsTr("HOẠT ĐỘNG") : qsTr("CHỜ BMS")
                 level: !Telemetry.boardOnline ? "warn" : (Telemetry.bmsCanConnected ? "ok" : "warn")
             }
 
@@ -892,14 +917,14 @@ Item {
                 iconName: "solar"
                 busTitle: qsTr("Màn hình (A1/B1) · Sạc MPPT (A2/B2)")
                 busDetail: Telemetry.mpptLinkState === 1
-                           ? qsTr("A1/B1 OK · A2/B2: %1 · PV %2V · %3W · %4°C")
+                           ? qsTr("A1/B1 tốt · A2/B2: %1 · Áp PV %2V · %3W · %4°C")
                              .arg(Telemetry.mpptModeText)
                              .arg(Telemetry.mpptPvVoltage.toFixed(1))
                              .arg(Telemetry.mpptPowerW)
                              .arg(Telemetry.mpptModuleTempC)
-                           : (Telemetry.dataSourceText + qsTr(" · Chờ MPPT (Header A2/B2)"))
+                           : (Telemetry.dataSourceText + qsTr(" · Chờ bộ sạc MPPT (Header A2/B2)"))
                 statusText: !Telemetry.displayConnected ? qsTr("MẤT A1/B1")
-                          : (Telemetry.mpptConnected ? qsTr("MPPT OK")
+                          : (Telemetry.mpptConnected ? qsTr("HOẠT ĐỘNG")
                           : (Telemetry.mpptLinkState === 0 ? qsTr("ĐANG DÒ") : qsTr("MẤT A2/B2")))
                 level: !Telemetry.displayConnected ? "err"
                      : (Telemetry.mpptFaultCode === 2 ? "err"
@@ -915,19 +940,20 @@ Item {
                              .arg(Telemetry.longitude.toFixed(5))
                              .arg(Telemetry.tripStateText)
                            : qsTr("Chưa khóa vệ tinh — tự đóng băng chống trôi")
-                statusText: Telemetry.gpsConnected ? qsTr("ĐÃ FIX") : qsTr("CHỜ GPS")
+                statusText: Telemetry.gpsConnected ? qsTr("ĐÃ ĐỊNH VỊ") : qsTr("CHỜ GPS")
                 level: Telemetry.gpsConnected ? "ok" : "warn"
             }
 
             ProtocolCard {
                 iconName: "signal"
                 busTitle: qsTr("GPRS/4G & Hộp đen Thẻ nhớ MicroSD")
-                busDetail: root.sdSyncDetailText()
+                busDetail: root.sdSyncDetailLine1()
+                busSubDetail: root.sdSyncDetailLine2()
                 statusText: Telemetry.sdQueueFull ? qsTr("ĐỆM ĐẦY")
-                          : (Telemetry.mqttConnected ? qsTr("4G ONLINE")
+                          : (Telemetry.mqttConnected ? qsTr("4G TRỰC TUYẾN")
                           : (Telemetry.boardNetworkSignalLevel > 0
                              ? qsTr("SÓNG %1/4").arg(Telemetry.boardNetworkSignalLevel)
-                             : qsTr("ĐỆM SD")))
+                             : qsTr("LƯU ĐỆM SD")))
                 level: Telemetry.sdQueueFull ? "err"
                      : (Telemetry.sdQueueHighWater ? "warn"
                      : (Telemetry.mqttConnected || Telemetry.boardNetworkSignalLevel >= 2 ? "ok" : "warn"))
